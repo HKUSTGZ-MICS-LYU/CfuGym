@@ -77,6 +77,20 @@ class Stage3IntegrationTest(unittest.TestCase):
             "returncode": 0, "stdout_tail": "", "stderr_tail": ""})
         preflight.start()
         self.addCleanup(preflight.stop)
+        from agents.cfu_design_agent.runtime import coding_tools, tools as tools_mod
+        hw_audit = mock.patch.object(coding_tools, "audit_hardware_result",
+                                     side_effect=lambda _s, _t, result, _r: result)
+        hw_audit.start()
+        self.addCleanup(hw_audit.stop)
+        cmd_id = mock.patch.object(tools_mod, "infer_command_id", return_value="sw_build")
+        cmd_id.start()
+        self.addCleanup(cmd_id.stop)
+        hw_cmds = mock.patch.object(commands, "agent_cfu_check_commands", return_value=[["sbt", "mock"]])
+        hw_cmds.start()
+        self.addCleanup(hw_cmds.stop)
+        sw_cmds = mock.patch.object(commands, "_isolated_software_check_commands", return_value=[["make", "compile"]])
+        sw_cmds.start()
+        self.addCleanup(sw_cmds.stop)
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
@@ -103,7 +117,7 @@ class Stage3IntegrationTest(unittest.TestCase):
             "benchmark_project": {"kind": "generated_benchmark", "workspace":
                                   f"{self.run_root}/workspace/demo_benchmark", "source_path": self.sw},
             "agent_tools": True, "apply_patch": True, "run_commands": True,
-            "stage3_autonomy": True, "max_tool_rounds": 6, "max_tool_calls": 10,
+            "stage3_autonomy": True, "max_tool_rounds": 10, "max_tool_calls": 16,
             "max_iters": 5,
             "max_tool_retries": 1,  # Scripted rollback cases intentionally permit one correction.
             "gates": {"isa": {"ok": True}},
@@ -131,6 +145,8 @@ class Stage3IntegrationTest(unittest.TestCase):
             ("check_hardware_elaboration", {}),  # permitted BEFORE hardware edit
             ("edit_hardware", {"edits": [{"path": self.hw,
               "search": "class AgentCfu {}", "replace": "class AgentCfu { /* accelerated */ }"}]}),
+            ("check_hardware_elaboration", {}),
+            ("check_software_compile", {}),
             ("write_conformance", {"oracle": self.oracle}),
             ("submit_stage", {"design_type": "draft", "unimplemented": ["finish overflow handling"],
                               "unverified": ["simulation not run"],
@@ -146,12 +162,16 @@ class Stage3IntegrationTest(unittest.TestCase):
         with mock.patch.object(llm_step, "_llm", return_value=client), \
              mock.patch.object(ImplementationToolset, "run", audit_run), \
              mock.patch.object(commands, "agent_cfu_check_commands", return_value=[["sbt", "mock"]]), \
-             mock.patch.object(checks, "_run_check", return_value={"returncode": 1,
-                                "stderr_tail": "development check failed"}), \
+             mock.patch.object(effects, "run_command", side_effect=[
+                 {"returncode": 1, "stderr_tail": "development check failed"},
+                 {"returncode": 0, "stdout_tail": "", "stderr_tail": ""},
+                 {"returncode": 0, "stdout_tail": "", "stderr_tail": ""},
+                 {"returncode": 0, "stdout_tail": "", "stderr_tail": ""},
+             ]), \
              mock.patch.object(intrinsics, "_software_exercises_cfu", return_value=(True, "")), \
              mock.patch.object(intrinsics, "_write_intrinsics_header", return_value=self.sw + ".h"):
             try:
-                update = unified.implement_stage3(self.state)
+                update = unified.implement_stage3({**self.state, "max_tool_retries": 2})
             except Exception as exc:
                 self.fail(f"Stage 3 failed: {exc}; calls={observed!r}")
         self.assertEqual(client.turns, [])
@@ -216,7 +236,7 @@ class Stage3IntegrationTest(unittest.TestCase):
                 with mock.patch.object(llm_step, "_llm", return_value=client), \
                      mock.patch.object(commands, "agent_cfu_check_commands", return_value=[["sbt", "mock"]]), \
                      mock.patch.object(commands, "_isolated_software_check_commands", return_value=[["make", "compile"]]), \
-                     mock.patch.object(checks, "_run_check", return_value={
+                     mock.patch.object(effects, "run_command", return_value={
                          "returncode": 1, "stderr_tail": "error: first internal failure"}), \
                      mock.patch.object(intrinsics, "_write_intrinsics_header", return_value=self.sw + ".h"):
                     update = unified.implement_stage3({**self.state, "max_tool_retries": 2})
@@ -264,6 +284,8 @@ class Stage3IntegrationTest(unittest.TestCase):
                                "replace": "int kernel(void) { return cfu_compute(1, 2); }"}),
             ("edit_hardware", {"edits": [{"path": self.hw, "search": "class AgentCfu {}",
                                         "replace": "class AgentCfu { int changed; }"}]}),
+            ("check_hardware_elaboration", {}),
+            ("check_software_compile", {}),
             ("submit_stage", {"design_type": "complete", "delivery": "HW and SW applied but no oracle"}),
             ("write_conformance", {"oracle": self.oracle}),
             ("submit_stage", {"design_type": "complete", "delivery": "HW, SW and independent oracle applied"}),
@@ -273,7 +295,7 @@ class Stage3IntegrationTest(unittest.TestCase):
              mock.patch.object(intrinsics, "_write_intrinsics_header", return_value=self.sw + ".h"):
             update = unified.implement_stage3(self.state)
         self.assertEqual(client.turns, [])
-        recovery = " ".join(str(item.get("content", "")) for item in client.messages[3])
+        recovery = " ".join(str(item.get("content", "")) for item in client.messages[5])
         self.assertIn("call write_conformance", recovery)
         box = services._toolbox_for_stage(self.state, "implementation")
         record, problems = conformance_delivery.inspect_delivery({**self.state, **update}, box)
@@ -316,6 +338,7 @@ class Stage3IntegrationTest(unittest.TestCase):
             ("submit_repair_diagnosis", diagnosis),
             ("edit_hardware", {"edits": [{"path": self.hw, "search": "class AgentCfu {}",
                 "replace": "class AgentCfu { int changed; }"}]}),
+            ("check_hardware_elaboration", {}),
             ("submit_stage", {"design_type": "complete", "delivery": "fixed HW; unchanged validated CFU kernel"}),
         ]
 
@@ -479,6 +502,8 @@ class Stage3IntegrationTest(unittest.TestCase):
                                "replace": "int kernel(void) { return cfu_compute(1, 2); }"}),
             ("edit_hardware", {"edits": [{"path": self.hw,
               "search": "class AgentCfu {}", "replace": "class AgentCfu { int changed; }"}]}),
+            ("check_hardware_elaboration", {}),
+            ("check_software_compile", {}),
             ("write_conformance", {"oracle": self.oracle}),
             ("submit_stage", {"design_type": "complete", "delivery": "HW and SW ready"}),
         ])
@@ -525,8 +550,10 @@ class Stage3IntegrationTest(unittest.TestCase):
                                 "replace": "int kernel(void) { return cfu_compute(1, 2); }"}),
              ("edit_hardware", {"edits": [{"path": self.hw,
                "search": "class AgentCfu {}", "replace": "class AgentCfu { int changed; }"}]})],
-            [("write_conformance", {"oracle": self.oracle}),
-             ("submit_stage", {"design_type": "complete", "delivery": "applied all three after the gate explained itself"})],
+            [("check_hardware_elaboration", {}),
+             ("check_software_compile", {}),
+             ("write_conformance", {"oracle": self.oracle})],
+            [("submit_stage", {"design_type": "complete", "delivery": "applied all three after the gate explained itself"})],
         ])
         with mock.patch.object(llm_step, "_llm", return_value=client), \
              mock.patch.object(intrinsics, "_software_exercises_cfu", return_value=(True, "")), \
@@ -548,11 +575,14 @@ class Stage3IntegrationTest(unittest.TestCase):
                                "replace": "int kernel(void) { return 2; }  /* step 1 */"}),
             ("edit_hardware", {"edits": [{"path": self.hw,
               "search": "class AgentCfu {}", "replace": "class AgentCfu { int changed; }"}]}),
+            ("check_hardware_elaboration", {}),
+            ("check_software_compile", {}),
             ("write_conformance", {"oracle": self.oracle}),
             ("submit_stage", {"design_type": "complete", "delivery": "first attempt without the intrinsic"}),
             ("edit_software", {"path": self.sw,
                                "search": "int kernel(void) { return 2; }  /* step 1 */",
                                "replace": "int kernel(void) { return cfu_compute(1, 2); }"}),
+            ("check_software_compile", {}),
             ("submit_stage", {"design_type": "complete", "delivery": "kernel now calls the intrinsic"}),
         ])
         # First submission, corrective submission, and final accepted audit.
@@ -566,8 +596,159 @@ class Stage3IntegrationTest(unittest.TestCase):
         self.assertEqual(usage_check.call_count, 3)
         self.assertIn("cfu_compute", (self.root / self.sw).read_text())
         self.assertTrue(update["gates"]["implementation_sw"]["ok"])
-        recovery = " ".join(str(item.get("content", "")) for item in client.messages[4])
+        recovery = " ".join(str(item.get("content", "")) for item in client.messages[6])
         self.assertIn("does not call any CFU datapath intrinsic", recovery)
+
+    def test_submit_requires_passing_local_checks_on_current_bytes(self):
+        client = _RoundClient([
+            ("edit_software", {"path": self.sw, "search": "int kernel(void) { return 1; }",
+                               "replace": "int kernel(void) { return cfu_compute(1, 2); }"}),
+            ("edit_hardware", {"edits": [{"path": self.hw,
+              "search": "class AgentCfu {}", "replace": "class AgentCfu { int changed; }"}]}),
+            ("write_conformance", {"oracle": self.oracle}),
+            ("submit_stage", {"design_type": "complete", "delivery": "no local checks run"}),
+            ("check_hardware_elaboration", {}),
+            ("submit_stage", {"design_type": "complete", "delivery": "only hw checked"}),
+            ("check_software_compile", {}),
+            ("submit_stage", {"design_type": "complete", "delivery": "both hw and sw checked"}),
+        ])
+        with mock.patch.object(llm_step, "_llm", return_value=client), \
+             mock.patch.object(intrinsics, "_software_exercises_cfu", return_value=(True, "")), \
+             mock.patch.object(intrinsics, "_write_intrinsics_header", return_value=self.sw + ".h"):
+            update = unified.implement_stage3({**self.state, "max_tool_retries": 3})
+        self.assertEqual(client.turns, [])
+        self.assertTrue(update["gates"]["implementation_hw"]["ok"])
+        self.assertTrue(update["gates"]["implementation_sw"]["ok"])
+        self.assertIn("check_hardware_elaboration",
+                      " ".join(str(item.get("content", "")) for item in client.messages[4]))
+        self.assertIn("check_software_compile",
+                      " ".join(str(item.get("content", "")) for item in client.messages[6]))
+
+    def test_dev_mode_requires_run_conformance_after_hardware_edits(self):
+        from agents.cfu_design_agent.runtime import dev_tests
+
+        state = {**self.state, "conformance_mode": "dev", "max_tool_retries": 2}
+        client = _RoundClient([
+            ("edit_software", {"path": self.sw, "search": "int kernel(void) { return 1; }",
+                               "replace": "int kernel(void) { return cfu_compute(1, 2); }"}),
+            ("edit_hardware", {"edits": [{"path": self.hw,
+              "search": "class AgentCfu {}", "replace": "class AgentCfu { int changed; }"}]}),
+            ("check_hardware_elaboration", {}),
+            ("check_software_compile", {}),
+            ("submit_stage", {"design_type": "complete", "delivery": "skipped run_conformance"}),
+            ("add_conformance_test", {"name": "smoke"}),
+            ("edit_conformance_test", {"name": "smoke",
+              "search": "  return 0xFFFFFFFFu;", "replace": "  return cfu_compute(1u, 2u);"}),
+            ("run_conformance", {"test": "smoke"}),
+            ("submit_stage", {"design_type": "complete", "delivery": "ran dev conformance"}),
+        ])
+        def fake_dev_run(_state, workspace, _header, args):
+            result = {"returncode": 0, "stdout_tail": "PASS",
+                      "parsed": {"dev_conformance": {"status": "pass", "ok": True, "cases": 3, "failed": 0}}}
+            workspace.record_run(args["test"], result)
+            return result
+        with mock.patch.object(llm_step, "_llm", return_value=client), \
+             mock.patch.object(dev_tests, "run_from_state", side_effect=fake_dev_run), \
+             mock.patch.object(intrinsics, "_software_exercises_cfu", return_value=(True, "")), \
+             mock.patch.object(intrinsics, "_write_intrinsics_header", return_value=self.sw + ".h"):
+            update = unified.implement_stage3(state)
+        self.assertEqual(client.turns, [])
+        self.assertTrue(update["gates"]["implementation_hw"]["ok"])
+        self.assertEqual(len(update["conformance_runs"]), 1)
+        self.assertIn("run_conformance",
+                      " ".join(str(item.get("content", "")) for item in client.messages[5]))
+
+    def test_hardware_integrity_precheck_failure_preserves_diagnostic_summary(self):
+        obs = observations.build_failure_observation(
+            "hw_check",
+            {"returncode": 1},
+            stderr=(
+                "hardware integrity: agents/generated/runs/x/workspace/design/AgentCfu.scala:398: "
+                "hardware_integrity/fixed_compute_result: Instruction 'compute' returns a fixed constant"
+            ),
+        )
+        self.assertIsNotNone(obs)
+        self.assertIn("hardware_integrity/fixed_compute_result", obs["summary"])
+        obs_generic = observations.build_failure_observation(
+            "hw_check", {"returncode": 1}, stderr="custom precheck notice without keyword",
+        )
+        self.assertIsNotNone(obs_generic)
+        self.assertIn("custom precheck notice without keyword", obs_generic["summary"])
+
+    def test_conformance_and_assertion_summaries_drop_sbt_and_simmanager_noise(self):
+        # Conformance mismatch: JAVA_TOOL_OPTIONS must not crowd out FAIL/got/want.
+        obs_conf = observations.build_failure_observation(
+            "hw_conformance",
+            {"returncode": 1},
+            stdout="[error] Picked up JAVA_TOOL_OPTIONS: -Dsbt.server.autostart=false -Dsbt.supershell=false\n",
+            stderr=(
+                "dev test ntt_butterfly: FAIL cases=33 failed=33\n"
+                "CFU_CONFORMANCE_CASE nonce=0000002a len=0 index=0 got=11111111 want=22222222\n"
+            ),
+        )
+        self.assertIsNotNone(obs_conf)
+        self.assertNotIn("JAVA_TOOL_OPTIONS", obs_conf["summary"])
+        self.assertIn("dev test ntt_butterfly: FAIL", obs_conf["summary"])
+        self.assertIn("got=11111111 want=22222222", obs_conf["summary"])
+
+        # HDL assertion: real FAILURE lines must beat SimManager stack frames.
+        obs_assert = observations.build_failure_observation(
+            "hw_conformance",
+            {"returncode": 1},
+            stdout=(
+                "[error] Picked up JAVA_TOOL_OPTIONS: -Dsbt.server.autostart=false\n"
+                "[info] FAILURE Stream valid persistence failed\n"
+                "[info] FAILURE Stream payload persistence failed\n"
+                "[error] Exception in thread \"main\" spinal.sim.SimFailure: HDL assertion failure\n"
+                "[error] \tat spinal.sim.SimManager.runWhile(SimManager.scala:316)\n"
+                "[error] \tat spinal.sim.SimManager.runAll(SimManager.scala:267)\n"
+            ),
+        )
+        self.assertIsNotNone(obs_assert)
+        self.assertNotIn("JAVA_TOOL_OPTIONS", obs_assert["summary"])
+        self.assertNotIn("SimManager.runWhile", obs_assert["summary"])
+        self.assertIn("FAILURE Stream valid persistence failed", obs_assert["summary"])
+        self.assertIn("HDL assertion failure", obs_assert["summary"])
+
+    def test_dev_mode_requires_rerun_after_hw_edit_while_budget_remains(self):
+        from agents.cfu_design_agent.runtime import dev_tests
+
+        state = {**self.state, "conformance_mode": "dev", "max_conformance_runs": 2,
+                 "max_tool_rounds": 14, "max_tool_calls": 20, "max_tool_retries": 3}
+        client = _RoundClient([
+            ("edit_software", {"path": self.sw, "search": "int kernel(void) { return 1; }",
+                               "replace": "int kernel(void) { return cfu_compute(1, 2); }"}),
+            ("edit_hardware", {"edits": [{"path": self.hw,
+              "search": "class AgentCfu {}", "replace": "class AgentCfu { int v1; }"}]}),
+            ("check_hardware_elaboration", {}),
+            ("check_software_compile", {}),
+            ("add_conformance_test", {"name": "smoke"}),
+            ("edit_conformance_test", {"name": "smoke",
+              "search": "  return 0xFFFFFFFFu;", "replace": "  return cfu_compute(1u, 2u);"}),
+            ("run_conformance", {"test": "smoke"}),
+            # Edit hardware again after conformance; must re-run while budget (1/2) remains.
+            ("edit_hardware", {"edits": [{"path": self.hw,
+              "search": "class AgentCfu { int v1; }", "replace": "class AgentCfu { int v2; }"}]}),
+            ("check_hardware_elaboration", {}),
+            ("submit_stage", {"design_type": "complete", "delivery": "stale conformance"}),
+            ("run_conformance", {"test": "smoke"}),
+            ("submit_stage", {"design_type": "complete", "delivery": "fresh conformance"}),
+        ])
+        def fake_dev_run(_state, workspace, _header, args):
+            result = {"returncode": 0, "stdout_tail": "PASS",
+                      "parsed": {"dev_conformance": {"status": "pass", "ok": True, "cases": 3, "failed": 0}}}
+            workspace.record_run(args["test"], result)
+            return result
+        with mock.patch.object(llm_step, "_llm", return_value=client), \
+             mock.patch.object(dev_tests, "run_from_state", side_effect=fake_dev_run), \
+             mock.patch.object(intrinsics, "_software_exercises_cfu", return_value=(True, "")), \
+             mock.patch.object(intrinsics, "_write_intrinsics_header", return_value=self.sw + ".h"):
+            update = unified.implement_stage3(state)
+        self.assertEqual(client.turns, [])
+        self.assertTrue(update["gates"]["implementation_hw"]["ok"])
+        self.assertEqual(len(update["conformance_runs"]), 2)
+        self.assertIn("re-run run_conformance",
+                      " ".join(str(item.get("content", "")) for item in client.messages[10]))
 
     def test_a_delivery_without_applied_edits_is_rejected_with_a_reason(self):
         client = _RoundClient([

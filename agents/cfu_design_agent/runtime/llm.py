@@ -30,10 +30,10 @@ DEFAULT_REASONING_SUMMARY = "auto"
 DEFAULT_THINKING_BODY: dict[str, Any] = {"thinking": {"type": "enabled"}}
 # Bounded tool loop defaults: rounds are model turns that may use tools, calls
 # per round caps parallel fan-out, and total calls caps the whole step.
-DEFAULT_MAX_TOOL_ROUNDS = 20
+DEFAULT_MAX_TOOL_ROUNDS = 40
 DEFAULT_MAX_TOOL_CALLS_PER_ROUND = 4
-DEFAULT_MAX_TOOL_CALLS = 96
-DEFAULT_MAX_TOOL_RETRIES = 10
+DEFAULT_MAX_TOOL_CALLS = 160
+DEFAULT_MAX_TOOL_RETRIES = 20
 
 
 def tool_failure_feedback(reason: str, used: int, limit: int) -> tuple[str, int, bool]:

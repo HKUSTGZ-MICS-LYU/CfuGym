@@ -113,4 +113,45 @@ def audit_delivery(
         return False, f"the CFU-usage check could not run: {exc}"
     if not exercises:
         return False, f"the accelerated path does not exercise the CFU: {why}"
+    if hw_changed and getattr(tools, "check_elaboration", None) is not None:
+        hw_check = tools.hardware_session.current_check()
+        if hw_check is None:
+            return False, (
+                "hardware was edited without a passing local check on the current bytes: "
+                "run check_hardware_elaboration (or build_soc) and fix any errors before submitting"
+            )
+        if hw_check.get("returncode") != 0:
+            return False, (
+                f"the latest hardware check on the current bytes failed (returncode={hw_check.get('returncode')}): "
+                "fix the hardware error and re-run check_hardware_elaboration (or build_soc) before submitting"
+            )
+    if sw_changed and getattr(tools, "check_compile", None) is not None:
+        sw_check = tools.software_session.current_check()
+        if sw_check is None:
+            return False, (
+                "software was edited without a passing local compile check on the current bytes: "
+                "run check_software_compile (or build_software) and fix any errors before submitting"
+            )
+        if sw_check.get("returncode") != 0:
+            return False, (
+                f"the latest software check on the current bytes failed (returncode={sw_check.get('returncode')}): "
+                "fix the software error and re-run check_software_compile (or build_software) before submitting"
+            )
+    dev_tests_ws = getattr(tools, "dev_tests", None)
+    if dev_tests_ws is not None and hw_changed:
+        if not dev_tests_ws.runs:
+            return False, (
+                "dev-mode conformance requires at least one run_conformance execution after hardware edits: "
+                "create/edit a test with add_conformance_test/edit_conformance_test and run "
+                "run_conformance(test=...) before submitting"
+            )
+        last_hw_hash = getattr(tools, "last_conformance_hw_hash", "")
+        has_budget = getattr(tools, "has_verification_budget", None)
+        if (last_hw_hash and callable(has_budget) and has_budget("run_conformance")
+                and last_hw_hash != tools.hardware_session.candidate_hash()):
+            return False, (
+                "hardware was edited after the last run_conformance execution and dev-test "
+                "budget remains: re-run run_conformance(test=...) on the current hardware "
+                "bytes before submitting"
+            )
     return True, ""

@@ -61,9 +61,9 @@ class V2OptionsTest(unittest.TestCase):
     def test_tool_budget_defaults_are_shared_and_overridable(self) -> None:
         args = cli.build_parser().parse_args([])
         self.assertEqual((DEFAULT_MAX_TOOL_ROUNDS, DEFAULT_MAX_TOOL_CALLS_PER_ROUND,
-                          DEFAULT_MAX_TOOL_CALLS), (20, 4, 96))
-        self.assertEqual((args.max_tool_rounds, args.max_tool_calls), (20, 96))
-        self.assertEqual(args.max_tool_retries, 10)
+                          DEFAULT_MAX_TOOL_CALLS), (40, 4, 160))
+        self.assertEqual((args.max_tool_rounds, args.max_tool_calls), (40, 160))
+        self.assertEqual(args.max_tool_retries, 20)
         explicit = cli.build_parser().parse_args([
             "--max-tool-rounds", "3", "--max-tool-calls", "7", "--max-tool-retries", "2",
         ])

@@ -114,10 +114,10 @@ to read or write `.bin` files, including the frozen copies.
 
 Hardware and software implementation use the shared stage executor for bounded,
 policy-checked repository discovery before producing a final delivery. By default,
-each agent step allows 20 tool rounds, 4 calls per model round, and 96 calls total;
+each agent step allows 40 tool rounds, 4 calls per model round, and 160 calls total;
 `--max-tool-rounds` and `--max-tool-calls` can lower or raise the per-step limits.
 Failed tool calls and rejected or malformed `submit_stage` calls share a separate
-**per-step cumulative** `--max-tool-retries` budget (default **10**, `0` disables
+**per-step cumulative** `--max-tool-retries` budget (default **20**, `0` disables
 correction retries). Each failure reports its cause and remaining retries, so the
 model can correct arguments/code and call again; success does not reset the pool.
 Corrective turns remain available after the normal exploration budget is spent.
@@ -550,7 +550,9 @@ The design is checked by the tool that owns each artifact **immediately after it
 - `--max-iters N` is the **verification-submission limit**: at most N candidates enter the validation ladder, including the first; the submission is counted at `generate_soc`, even if that candidate then fails an early validation rung. `--max-iters 1` permits one submission and stops if it fails. Repairs to analysis/ISA/oracle answers use the separate `--max-answer-repairs` pool (default 2); implementation reroutes before any candidate reaches validation use `--max-preverify-repairs` (default 2). The repair itself is not a submission; any candidate rerun must still consume a verification-submission slot.
 - A repair re-runs the responsible node with the exact tool output (Scala compiler / elaboration errors, `make` errors, or simulator output) embedded in its prompt. An implementation rung that produced no usable patch is likewise re-prompted with its rejection reason.
 - Repair feedback is labeled by source and all available sources are injected together: a hardware repair sees `hw_build`, `sim`, `cost`, and `implementation_hw` errors, and a software repair sees `sw_build`, `sim`, and `implementation_sw` errors; every repair prompt also carries a `PRIOR ATTEMPTS` ledger (response hash, applied/rejected, rejection excerpt) so a retry cannot silently repeat a dead strategy. A repair prompt enters an explicit `*_REPAIR MODE` and must emit a `REPAIR_DIAGNOSIS` (observed errors with file:line, root cause, repair mapping, regression risks) before any file or patch output; this contract is **enforced**: a repair answer without that section is rejected before anything is applied and re-asked with the missing-section error.
-- The ISA contract repair carries the previous linter problems, so a rejected contract is corrected rather than regenerated blind, and every shape problem names what was received (`assumptions must be a mapping of name: text (received a list of 2 item(s))`) — the terse `assumptions must be a mapping` cost run `20261003-130005` ten answer-repair rounds on one repeated mistake.
+- ISA design and extension use the same bounded native tool executor as implementation: `read_isa` pages the current draft, `edit_isa` applies an atomic batch of exact SEARCH/REPLACE edits, `check_isa` reports syntax/schema/compatibility errors, and `submit_isa` invokes an independent Host gate. Final prose or a pasted contract cannot substitute for submission. Drafts live under `08_isa/drafts/`; only an accepted stage publishes `08_isa/cfu_isa.yaml`. Rejected initial designs are audited under `08_isa/design_attempts/`, not published as the active contract. Drafts are content-addressed and base-hash/stage bound across answer retries; rewind, parent restoration and acceptance clear the pending draft pointer. Draft editing grants no RTL/SW, shell or build capability. `--no-agent-tools` still supports a complete YAML/JSON contract, or ordinary EDIT blocks targeting the current draft.
+- A native ISA window that ends without an accepted `submit_isa` is a model-delivery rejection, not an uncaught run crash: it preserves the hash-bound draft and returns through the existing ISA answer-repair budget. Its audit is explicitly labeled as Host failure metadata, not a model final answer. Transport/tool-capability/IO/framework exceptions retain their type and are not silently retried as model errors.
+- ISA repair carries the previous linter problems and the last rejected draft rather than regenerating blind. Compatibility feedback identifies exact leaf paths with bounded before/after values. A correct top-level object no longer gets an unrelated nesting/format warning for a field-level error. Every genuine shape problem still names what was received (`assumptions must be a mapping of name: text (received a list of 2 item(s))`).
 - The exact injected feedback is persisted as `09_implementation/hw_repair_feedback.txt` / `09_implementation/sw_repair_feedback.txt` for every repair attempt, so a run is auditable against the LLM raw output.
 - A rejected SEARCH block is reported with its exact location: the error names the SEARCH line and the current file line that differ, quotes both lines, and says whether an earlier pair already changed the region. Previously an unlocalized "SEARCH block not found" plus a parenthetical about earlier pairs led the model to misdiagnose the file as stale and resend the same edit.
 - Both implementation rungs detect a stuck retry: each attempt records a `(response_hash, error_hash, error_text)` (in `sw_attempts` / `hw_attempts` and the gate). When the newest attempt is byte-identical to **any** earlier attempt and failed identically (so an A-B-A oscillation is caught too), the next repair prompt carries a `REPEATED IDENTICAL ATTEMPT` directive to switch strategy (Protocol B whole-file, or a minimal SEARCH), instead of burning the remaining budget on the same rejected answer. (The hardware rung previously lacked this guard; a model that emitted one broken answer three times exhausted the whole repair budget on it.)
@@ -573,7 +575,7 @@ The design is checked by the tool that owns each artifact **immediately after it
 
 - **`gate` mode.** After Implement delivers hardware, software and the oracle, the `hw_conformance` rung runs the **smallest possible program** that exercises each declared instruction and compares it against an independent scalar reference, so a contract/encoding/writeback mistake is found before a kernel is written on top of it. Ownership is split three ways. The **harness** owns the C test (`conformance.render_conformance`) **and the test data** (`conformance.conformance_data`): the oracle declares only the *shape* of the input space and the generator produces a fixed-seed boundary sweep — `length` gets 0, 1, the half block and the full block, `index` gets 1/half/max, `value` gets 0/1/0x7FFFFFFF/0xFFFFFFFF — followed by deterministic random draws (`data.count`, default 4). No case argument is model-authored, so a run cannot pass on a hand-picked degenerate input set (run `20261005-073745` declared a single zero-length message and never transferred a source byte) and "the expected value is whatever my table says" cannot be arranged by choosing easy inputs. The **model** owns the scalar semantics: `reference` for a command that writes CPU `rd`, or `verify` for a command with no CPU result (a vector write or an acknowledgement) — that is **weaker evidence** (the model attesting its own hardware) and is recorded as such. A command that uses the vector register file must supply `setup`; the harness never guesses how to seed it. A command with CPU-value roles must declare `data.roles` (one descriptor per argument, rs1/rs2 order) and, when a role is an `address`, a `data.buffer`; the harness defines `<NAME>_CONF_DATA_BASE`/`<NAME>_CONF_DATA_BYTES` and owns the `cfu_memory_fence()` that orders the block before the DUT reads it, so `setup`/`reference` read exactly the bytes the DUT read. A missing `reference`/`verify`/`setup`, an unusable `data` block, a legacy `cases`, an unknown command name or a role-count mismatch is a **coverage failure**, and a missing `CFU_CONFORMANCE` line is a failure too: silence is never evidence. Lazy oracles are rejected by the validator: a `reference`/`verify` that is a compile-time constant (no identifier), that calls a `cfu_*` intrinsic (self-reference), that names an undeclared case argument, that compares an operand with itself (`a == a`), that (as `verify`) is built only from the case arguments, or that compares a value the same oracle's `setup`/`helpers` assigned a literal to fails with an actionable message, as does a `helpers` symbol defined by more than one command — **function, file-scope object or macro**, since any repeated name makes the harness-owned C fail to compile (run `20261003-130005`: two entries defined `md5_oracle_mem`). `data.buffer` is capped at 1024 bytes, `data.count` at 16 and each command's generated cases at 2048 transferred bytes (`conformance_data.CASE_BYTE_BUDGET`, kept in priority order: the full-block case first, then the sweep, then the draws), so every case is still a quick functional check; the harness always binds `a`/`b` at case scope, so a stale oracle cannot fail the generated C build. The rung is purely functional — it measures no cycles and asserts no performance; correctness is proved later by the `sim` rung and the workload's own oracle. Because a model-authored reference is unvalidated ground truth, the oracle may instead `#include` the workload's own pristine scalar implementation: `commands.conformance_scalar_sources` puts `workspace/embench_<bench>/reference/{src,support}` (the harness-owned plain copy that `embench.workspace_tampering` guards — never the writable `cfu` copy) on both the syntax preflight's and the build's include path, with the benchmark's own `-D` set, so the expected value can come from code the model did not write. The include is a single translation unit: `-ffunction-sections` + `--gc-sections` drop the benchmark's `benchmark_body`/`workspace` code, so the run's `main` stays the only entry point (verified with a real `make -C sw … compile`). It is offered, not required — a config/reset/acknowledgement command has no workload counterpart and still needs its own independent expression. A **completed differential mismatch** is unattributed evidence: nothing validates the model's scalar reference, so a wrong reference makes correct hardware look broken (run `20261005-073745`: an oracle whose MD5 K table held 63 of 64 entries failed three consecutive rounds, and the last one reported a *correct* DUT). It therefore repairs `implement` in conformance scope with `oracle_unattributed: true` and no forced hardware edit, and an oracle-only delivery is charged to the separate answer-repair budget (see the repair-budget note above); a malformed/unbuildable oracle is an answer failure outright, and a watchdog/hang without a verdict stays design-scope. The generated C, the oracle and the verdict are kept under `09_implementation/conformance/`.
 - The oracle declares the input space, never the values: `data.buffer` (the harness-owned byte block the DUT reads), `data.count` (random draws on top of the boundary sweep) and `data.roles` (one `kind: address|length|index|value` descriptor per CPU-value argument, rs1/rs2 order, with `max` for `length`/`index`). The validator rejects a legacy `cases` block, a model-supplied `data.seed`, an `address` role without a buffer, a `length` bound larger than the buffer, a buffer that is not a ≤1024-byte multiple of 4, an out-of-range `count`, an unknown kind (listing the vocabulary) and a role-count mismatch, each naming the fix. The oracle's C may call only the **generated intrinsics named in the prompt's command table** (plus `cfu_enable`/`cfu_memory_fence`, and the harness `<NAME>_CONF_DATA_BASE`/`<NAME>_CONF_DATA_BYTES` macros); an invented name such as `cfu_load` is caught by a static lint before the build (`unknown intrinsic cfu_load (did you mean cfu_vector_load_i32?)`) instead of surfacing as a bare linker error. Conformance build/sim failures embed the compiler/linker diagnostics in the repair feedback (previously only the `make` command line reached the model, so it repaired blind), and a **recurring** rejection — validator failure or build failure — is flagged as a `REPEATED ORACLE REJECTION` with the correct shape pinned. `run.yaml` merges artifact refs across writer instances, so every oracle attempt's raw answer stays registered and numbered (`conformance_000/001/...`) instead of being dropped and overwritten.
-- With `--loop` a run does not have to stop when it succeeds (see **Multi-instruction ISA evolution** below for the current exploration and delivery rules). If every gate passes **and** a `--max-iters` verification-submission slot remains, the review node asks the agent (stage `optimize`, plus at most one stop reconsideration) whether another round is worth spending on: `{"continue": true|false, "target": "implement_hw"|"implement_sw"|"extend_isa", "focus": "performance"|"cost", "reason": ...}`. A round re-enters the normal ladder (`implement_hw` → `generate_soc` → software reuse-or-rewrite → `build_sw` → `simulate` → `estimate_cost` → review, or `implement_sw` → `build_sw` → …), so it can never skip verify, the 1.05x speedup floor, or a build rung. Each optimization candidate consumes one verification-submission slot: `--max-iters N` stays the bound on candidates sent through the ladder, and a round with no slot left, an unusable target, or a missing "concrete change" reason stops the loop deterministically; in default explore mode a `continue: false` is reconsidered once before the framework accepts it (no model answer can extend a run). The chosen rung receives an `=== OPTIMIZATION ROUND ===` block (not a `*_REPAIR MODE` block) with the current measured result, the focus, and the rule that the accepted ISA revision is frozen during implementation; only `extend_isa` may append compatible commands before re-entering hardware and software validation. Every round that produced its own measurement is recorded in `12_review/optimization_rounds.yaml` (speedup, reference/CFU cycles, Yosys cells/wires/memories), and `simulate`/`estimate_cost` stamp their gates with the round they ran in, so a round that failed before measuring is listed as `not measured` instead of repeating the previous round's numbers. The report's `## Optimization Rounds` section and the end-of-run CLI `summary:` each print one line per round with the change against the previous measured round — for example `round 1: implement_hw speedup=2.50x cells=1300 (+0.50x, +100 cells) (best)` — so the whole progression of speedup and cost is traceable; the first round is the initial ladder. A round counts as an improvement only when it is Pareto-better than the best round so far (not slower, not larger, better on at least one axis); a final measured round that regresses is reported with an explicit warning in the report and in the CLI summary. `--loop` is off by default (env `CFU_AGENT_LOOP`); without it, review stops as before.
+- With `--loop` a run does not have to stop when it succeeds (see **Multi-instruction ISA evolution** below for the current exploration and delivery rules). If every gate passes **and** a `--max-iters` verification-submission slot remains, the review node asks the agent (stage `optimize`, plus at most one stop reconsideration) whether another round is worth spending on: `{"continue": true|false, "target": "implement"|"extend_isa", "focus": "performance"|"cost", "reason": ...}`. A round re-enters the normal ladder (`implement` → HW build → optional conformance → SW build → simulation/cost verification → review), so it can never skip verify, the 1.05x speedup floor, or a build rung. Each optimization candidate consumes one verification-submission slot: `--max-iters N` stays the bound on candidates sent through the ladder, and a round with no slot left, an unusable target, or a missing "concrete change" reason stops the loop deterministically; in default explore mode a `continue: false` is reconsidered once before the framework accepts it (no model answer can extend a run). The chosen rung receives an `=== OPTIMIZATION ROUND ===` block (not a `*_REPAIR MODE` block) with the current measured result, the focus, and the rule that the accepted ISA revision is frozen during implementation; only `extend_isa` may append compatible commands before re-entering hardware and software validation. Every round that produced its own measurement is recorded in `12_review/optimization_rounds.yaml` (speedup, reference/CFU cycles, Yosys cells/wires/memories), and `simulate`/`estimate_cost` stamp their gates with the round they ran in, so a round that failed before measuring is listed as `not measured` instead of repeating the previous round's numbers. The report's `## Optimization Rounds` section and the end-of-run CLI `summary:` each print one line per round with the change against the previous measured round — for example `round 1: implement_hw speedup=2.50x cells=1300 (+0.50x, +100 cells) (best)` — so the whole progression of speedup and cost is traceable; the first round is the initial ladder. A round counts as an improvement only when it is Pareto-better than the best round so far (not slower, not larger, better on at least one axis); a final measured round that regresses is reported with an explicit warning in the report and in the CLI summary. `--loop` is off by default (env `CFU_AGENT_LOOP`); without it, review stops as before.
 - The cost rung synthesizes the CFU **in isolation** rather than the whole SoC: `GenAgentCfu` (a tracked, non-agent-editable entry point) elaborates only the overlaid `AgentCfu` class into `11_cost/cfu_rtl/AgentCfu.v`, and Yosys runs `synth -top AgentCfu` on it. Cost numbers therefore track the agent's CFU design instead of the CPU/SoC, and the cost rung needs no CPU build. If the standalone generation produces no RTL, the cost rung fails and repairs `implement_hw`.
 - The simulation rung compares final hardware-overlay and software-source hashes with an immutable snapshot captured before the first implementation attempt. A repair may change either side or both; `no_design_change` is raised only when both still match that initial baseline. The verdict does not depend on the latest repair's touched-file list, so an earlier HW edit or a software-only repair is not lost when a later round leaves the other side untouched.
 - A rung that was skipped (`--dry-run`, `--skip-sim`, execution disabled) never repairs and can never produce `complete`. A rung **disabled by an ablation flag** (`--no-conformance`, `--no-isa-contract`) is different: it is recorded as never validated but out of scope, so it neither fails the run nor blocks `complete` (see **Ablation flags**).
@@ -1002,12 +1004,17 @@ as must generated intrinsic names/macros; enable/fence/counter helper names are
 reserved. Generated custom0 intrinsics encode `subfunction_id << 25`. Existing
 specs without this field retain their original instruction words.
 
-With `--loop`, the optimizer can select `extend_isa` as well as `implement_hw` or
-`implement_sw`. An extension returns a complete candidate contract with at least
-one new command. Old commands, encodings and all their fields remain unchanged;
-shared state, memory, datapath, integration, assumptions and software ABI remain
-frozen (the intrinsic name list may grow). This is deliberately conservative:
-state-layout or reset-semantic migrations are not yet supported. Rejected candidates
+With `--loop`, the optimizer can select `extend_isa` or the unified `implement`
+stage, which may change either or both HW/SW domains. An extension edits a seeded draft and submits a complete candidate with at least
+one genuinely new command. Old commands, encodings and all their fields remain unchanged;
+shared state/reset, memory, input-domain assumptions, operations_contract, actual
+datapath parameters, integration wiring and software ABI remain frozen (the intrinsic
+name list may grow). Unknown fields are protected by default. Only explicit advisory
+paths may evolve: `software.kernel_plan`, `software.extension_kernel_plan`,
+`software.notes/rationale`, `datapath.implementation`, and `integration.notes/rationale`.
+These describe plans/rationale; they cannot authorize a normative ABI change. The
+extension prompt carries the complete structured optimization hypothesis, not only
+the shortened reason. State-layout or reset-semantic migrations remain unsupported. Rejected candidates
 do not replace the incumbent ISA. Accepted revisions are recorded under
 `08_isa/revisions/` and extension attempts under `08_isa/extensions/`.
 
@@ -1025,14 +1032,63 @@ non-improving optimization results, and `--max-iters` remains the global verific
 optimization bound. A second stop, an unusable plan or provider failure ends
 exploration with an explicit reason; exploration is not an unlimited loop.
 
-Candidate selection compares exact reference/CFU cycle ratios and cell counts;
-`speedup_x100` is only the legacy display metric. Only fully validated rounds can
-improve the incumbent. Immutable source snapshots, ISA and gate evidence for each
-new best are kept under `12_review/candidates/<round>/candidate.yaml`. The report
-identifies that selected source delivery separately from the final experiment.
-The mutable workspace and binaries are NOT silently restored: a failed final
-experiment remains failed, while the earlier validated source candidate stays
-available and can be rebuilt from its manifest.
+Candidate selection compares exact reference/CFU cycle ratios and area;
+`speedup_x100` is only the legacy display metric. The full validated Pareto frontier
+is retained, including faster/larger and slower/smaller tradeoffs. New runs use
+`--loop-objective performance` (fastest within the existing correctness, speedup
+and Cost Wall gates). Alternatives are `cost` (smallest), `balanced` (minimum
+area / speedup, an area-delay objective), and `pareto` (the former strict dominance
+chain). Equal points retain the earlier source. Unlike EDA bases are never ranked
+against each other; zero measured area is valid, not missing. Old checkpoints
+without the objective field keep `pareto` behavior.
+
+Every newly retained non-dominated candidate gets immutable source inputs, ISA,
+gate evidence and a restorable context manifest under `12_review/candidates/<round>/`.
+Source and manifest references use content-addressed versions. This is not a
+hermetic build cache or an equivalence proof. `best_candidate` / `delivered_round`
+identify the selected source separately from the final experiment.
+
+`--loop-parent incumbent` is the new-run default. The planner may explicitly select
+the current experiment or another retained `parent_round`; `--loop-parent current`
+keeps the former exploration starting point (also the missing-field legacy default).
+Before starting a round from another parent, the Host verifies all manifest/source
+hashes, restores only policy-writable current-run text inputs transactionally,
+removes later text dependencies and restores tool-visible analysis/ISA/plan aliases.
+Only hash-matching upstream contract/analysis gates survive; all build, RTL snapshot,
+measurement and reuse state is invalidated. Budgets and validated candidate history
+are never rewound. A failed restore stops exploration instead of silently changing
+parents. This is an explicit **between-round** action: ending a run still does NOT
+silently restore the final workspace or binaries. A failed final experiment remains
+failed, while earlier validated source delivery stays available.
+
+Optimization decisions may include a structured `hypothesis` (bottleneck, change,
+evidence, predicted effect, risks and validation plan), plus `parent_round`. It is
+carried to implementation and stored with the Host's measured comparison to that
+parent. Predictions are not evidence. Reason-only legacy replies remain supported
+and are marked incomplete. The same normalized change/target/parent proposal is
+not evaluated twice; this catches exact normalized repetitions, not all semantic
+paraphrases. No extra LLM stage is added.
+
+`--max-iters` bounds candidate verification submissions. Separately, `--max-evals N`
+bounds **evaluation attempts**, baseline and failures included (`0`: no additional
+cap). Admission is persisted at the existing software-build checkpoint boundary
+before simulation/cost effects. Serial sim→cost and a parallel pair share one ticket;
+replay reuses it, while an explicit new evaluation needs another ticket even for
+unchanged source. Dry-run, execution disabled and entirely skipped groups use no
+slot; one enabled lane still uses one. Workers never own the budget. Exhaustion
+stops repair/planning before another evaluation (and avoids a needless next SoC
+build). Legacy histories without an attempt ledger use a conservative submission
+bound when prior evaluations are known; they cannot silently receive free slots.
+This is a same-thread budget, not an atomic quota across checkpoint forks.
+
+Round metrics require matching submission/evaluation identity, evidence epoch and
+input fingerprints, and non-stale gates. Yosys metrics come from the current cost
+gate, never from a backwards search through historical successes. Missing/currently
+unprovable metrics are null or absent, never fabricated zeros. Legacy unbound
+measurements remain historical and need revalidation to certify a new candidate.
+A full analysis/contract rewind preserves the incumbent and pending round; an
+aborted append-only extension becomes a full implementation redesign in that same
+round, without retaining its obsolete newly-added-instruction requirement.
 
 All newly written stage artifacts retain an `immutable_path` content-addressed
 copy beside the latest view, allowing earlier manifest hashes to be retrieved.
@@ -1131,7 +1187,7 @@ The macro stages in `docs/agent_v2_plan.md` specify deliverables and gates, **no
 Two contracts are easy to get wrong and expensive when they are, so both are stated explicitly and checked by the framework:
 
 - **The analysis answer is raw YAML.** `workload_prompt` says the reply is one YAML mapping and nothing else, because the next node parses it directly: a prose preamble or a ` ```yaml ` fence invalidates it. `parsing.parse_yaml_mapping` still tolerates a fence and a preamble for compatibility (the same candidate list the ISA contract accepts), but a genuinely malformed mapping is never guessed at. A failed analysis is an **answer** error: it is repaired from the answer-repair pool (`--max-answer-repairs`) with the parser's complaint and the reply's own opening lines quoted back, and when that budget is spent the run stops as `blocked` instead of handing `{}` to the ISA and implementation stages.
-- **The implementation deliverable is an applied edit, not a patch.** `edit_hardware`/`edit_software` write the workspace files; the Implement stage's `submit_stage` summarizes what changed and declares `design_type` as `complete` or `draft`. A draft must list its unimplemented contract semantics; a complete claim does not itself prove correctness. Prefer completing the contract before submitting: each candidate entering verification, including a draft, spends one `--max-iters` submission. A draft may build and simulate for diagnostic feedback, but it never runs Yosys/Vivado or becomes a successful candidate, even if the simulation passes. If a submission slot remains it returns to Implement; otherwise the run stops incomplete. An untested but actually complete implementation is `complete`, not automatically a draft. Missing or invalid type in a new tool-loop implementation submission is rejected; historical records without a type remain legacy evidence, not a new complete declaration. The legacy non-tool implementation path (including `--no-agent-tools` and dry runs) does not use `submit_stage` and therefore does not support draft declarations; it retains its existing behavior. The gate still rejects a submission that reports no applied change to a hardware and a software target, returns that specific reason, and grants one corrective retry before the stage fails — so "here is the full file" cannot end a run. The prompt names the editing tools, and no tool-loop stage carries the legacy `FILE_BEGIN`/`PATCH_BEGIN` protocol, which only applies when the tool loop is disabled.
+- **The implementation deliverable is an applied edit, not a patch.** `edit_hardware`/`edit_software` write the workspace files; the Implement stage's `submit_stage` summarizes what changed and declares `design_type` as `complete` or `draft`. `unimplemented` lists required behavior that is known missing or wrong and is mandatory for a draft; `unverified` lists tests, simulation, synthesis or measurements that have not run and is valid for either type. An untested but actually implemented design is `complete`, not automatically a draft: a complete claim is a statement about implementation, not proof that verification already passed. A complete claim does not itself prove correctness. Prefer finishing the implementation before submitting: each candidate entering verification, including a draft, spends one `--max-iters` submission, and the prompt states the remaining slots and warns when this is the last one. A draft may build and simulate for diagnostic feedback, but it never runs Yosys/Vivado or becomes a successful candidate, even if the simulation passes. If a submission slot remains it returns to Implement; otherwise the run stops incomplete. A new accepted candidate starts a new evidence epoch: older failures remain in history but are reported as `superseded`, so an already-fixed rejected delivery is not presented as the current repair target. Missing or invalid type in a new tool-loop implementation submission is rejected; historical records without a type remain legacy evidence, not a new complete declaration. The legacy non-tool implementation path (including `--no-agent-tools` and dry runs) does not use `submit_stage` and therefore does not support draft declarations; it retains its existing behavior. The gate still rejects a submission that reports no applied change to a hardware and a software target, returns that specific reason, and grants one corrective retry before the stage fails — so "here is the full file" cannot end a run. The prompt names the editing tools, and no tool-loop stage carries the legacy `FILE_BEGIN`/`PATCH_BEGIN` protocol, which only applies when the tool loop is disabled.
 
 The per-stage **evidence index** (`## Key paths`) is filtered to artifacts that already exist, so it never points at a file the stage is about to write or at a name that only exists for another project kind (for example `04_benchmark/manifest.yaml` versus `04_benchmark/embench.yaml`).
 
@@ -1157,6 +1213,18 @@ Each stage emits a live line as it runs and a second line when it finishes, e.g.
 [ 8/17] design CFU ISA ... OK (375 tok, 0.1s)
 [11/17] check conformance ... FAIL (210 tok, 6.1s)
 ```
+
+After a **new complete candidate** passes the ladder and review records its current measurements, the CLI prints a durable result block **before** asking the model for the next optimization. These are ordinary flushed stdout lines, so redirected logs and `tee` retain them:
+
+```text
+    [candidate] VALIDATED round=3 target=extend_isa isa_revision=3 evaluation=eval-... verify=5/5
+    [performance] reference_cycles=19183 cfu_cycles=417 speedup=46.00x
+    [cost] backend=vivado metric=cfu_post_route_lut CFU_LUT=2897 FF=1292 DSP=16 BRAM36=0 part=xcau25p-ffvb676-2-e target_MHz=100
+    [delta] vs_round=2 cycles=-102 (-19.7%) lut=+278
+    [best] objective=performance round=3 cfu_cycles=417 speedup=46.00x CFU_LUT=2897 current_selected=yes frontier=[0, 1, 2, 3]
+```
+
+The block covers both the baseline and optimization candidates. A validated regression still prints its own result, while `[best]` identifies the retained winner (`current_selected=no`); `[source]` names its immutable manifest when available. Deltas use the requested parent rather than blindly using the previous experiment, and unlike EDA bases are not subtracted. Yosys results use cells/wire bits/memory units instead of FPGA LUT labels. Missing values are `N/A`, not zero. Failed, skipped, draft or stale measurements and already-recorded reviews do not emit a successful-candidate block; programmatic callers with progress disabled remain silent. This is evidence for the validated candidate, not a claim that subsequent working edits are already verified.
 
 - `[i/N]` is the slot index of the stage within the 17-step workflow (every
   graph node maps to exactly one slot — including `check_conformance` at
@@ -1344,6 +1412,30 @@ records `profile_cache: {status: hit|miss|refresh|disabled, key, saved}` in
 never mistaken for a fresh one. A hit runs no `make`/`sbt`; that is also why
 `inspect_observation(..., view='asm')` says the disassembly is a build output and points
 at `view='ir'` when a cache entry predates the stored copy.
+
+**Warming the cache after a repository change:** because the key hashes the revision
+and the scaffold sources, one commit invalidates every entry, and the next sweep pays
+two builds plus two simulations per benchmark. Two explicit modes rebuild instead of
+recomputing lazily:
+
+- `agents/run_cfu_agent.py --embench <name> --profile-only --profile-cache refresh`
+  runs only the deterministic prefix `load_context -> ingest_input ->
+  prepare_embench_benchmark -> profile_embench` and stops: no model call, no design,
+  no ladder. It prints one machine-readable line
+  (`profile_only benchmark=… ok=… cache=… saved=… key=… reference_cycles=…`) and exits
+  non-zero when the measurement did not pass. The run it creates may live under any
+  run id (`--out-dir` stays allowlisted to `agents/generated`); its `run.yaml` records
+  `last_stage: profile` and the `profile_cache` entry, and its status stays
+  `initialized` — a warm-up is evidence of a measurement, not of a design run.
+- `agents/experiments/run_sweep.py --exp-id <id> --raw` does that for every suite
+  benchmark in order, reusing the harness's sbt lock, per-benchmark timeout and logs
+  (`<exp>/raw/<run>/stdout.log`) without writing `experiment.yaml`, materializing LLM
+  configs, running the preflight or creating pass@k records. It prints one
+  `[raw ] <bench>: cached|FAILED` line per benchmark, keeps going after a failure, and
+  exits non-zero if any entry failed. `--profile-cache` is forced to `refresh`,
+  `--models`/`--repeats`/`--layers` are ignored, and pass-through flags after `--`
+  still apply because they shape the measured build (`--skip-sim` is refused). Warm
+  the suite once after checking out a new hash, then run the sweep you actually want.
 
 **Closed loop (LLM):** the analysis prompt receives the normalized spec and the
 measured loop/function profile digest, and the contract and software prompts point

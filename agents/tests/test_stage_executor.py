@@ -207,7 +207,7 @@ class StageExecutorTest(unittest.TestCase):
         executor.execute({}, object(), self._request(tools_enabled=True), client=client)
         self.assertEqual(client.kwargs["max_rounds"], DEFAULT_MAX_TOOL_ROUNDS)
         self.assertEqual(client.kwargs["max_total_calls"], DEFAULT_MAX_TOOL_CALLS)
-        self.assertEqual(client.kwargs["max_tool_retries"], 10)
+        self.assertEqual(client.kwargs["max_tool_retries"], 20)
 
     def test_tool_exception_audits_failure_and_returns_empty_transcript(self) -> None:
         client = _ToolClient(error=RuntimeError("unsupported"))
@@ -494,7 +494,7 @@ class StageExecutorTest(unittest.TestCase):
                     native_tool_loop=True, submit_stage=gate), client=client)
                 self.assertEqual(output.result.text, 'done')
                 gate.assert_called_once_with('done')
-                self.assertIn('Total tool retries used: 1/10', str(client.seen[1][0]))
+                self.assertIn('Total tool retries used: 1/20', str(client.seen[1][0]))
                 context_budget._tool_batches(client.seen[1][0])
                 llm._responses_items(client.seen[1][0])
 
@@ -531,20 +531,20 @@ class StageExecutorTest(unittest.TestCase):
                         self._request(tools_enabled=True, native_tool_loop=True,
                                       submit_stage=lambda _: True), client=client)
                 self.assertFalse(output.tool_calls[0]['ok'])
-                self.assertIn('Total tool retries used: 1/10', str(client.seen[1][0]))
+                self.assertIn('Total tool retries used: 1/20', str(client.seen[1][0]))
                 self.assertIn('read_file', client.seen[1][1])
 
     def test_default_ten_retries_can_recover_even_after_exploration_budget(self):
         executor, _ = self._executor()
-        turns = [('', [('read_file', {'path': 'x'})])] * 11
+        turns = [('', [('read_file', {'path': 'x'})])] * 21
         client = _RoundClient(turns + [('', [('submit_stage', {'delivery': 'done'})])])
-        with mock.patch.object(_Toolset, 'run', side_effect=[ValueError('bad path')] * 10 + ['body']):
+        with mock.patch.object(_Toolset, 'run', side_effect=[ValueError('bad path')] * 20 + ['body']):
             output = executor.execute({'max_tool_rounds': 1, 'max_tool_calls': 1}, object(),
                 self._request(tools_enabled=True, native_tool_loop=True,
                               submit_stage=lambda _: True), client=client)
         self.assertEqual(output.result.text, 'done')
-        self.assertEqual(sum(not c['ok'] for c in output.tool_calls), 10)
-        self.assertIn('10/10', str(client.seen[-2][0]))
+        self.assertEqual(sum(not c['ok'] for c in output.tool_calls), 20)
+        self.assertIn('20/20', str(client.seen[-2][0]))
         self.assertFalse(_Toolset.latest.session.rolled_back)
 
     def test_retries_are_shared_and_success_does_not_reset_them(self):
@@ -565,14 +565,14 @@ class StageExecutorTest(unittest.TestCase):
 
     def test_default_retry_exhaustion_audits_the_eleventh_failure(self):
         executor, calls = self._executor()
-        client = _RoundClient([('', [('submit_stage', {'delivery': 'bad'})])] * 11)
+        client = _RoundClient([('', [('submit_stage', {'delivery': 'bad'})])] * 21)
         with self.assertRaises(failures.StageDeliveryFailure) as caught:
             executor.execute({}, object(), self._request(tools_enabled=True,
                 native_tool_loop=True, submit_stage=lambda _: False), client=client)
         self.assertEqual(caught.exception.terminal_reason, 'tool_retries_exhausted')
-        self.assertEqual(len(calls['live']), 11)
-        self.assertEqual(len(caught.exception.tool_calls), 11)
-        self.assertIn('10/10', calls['live'][-1]['result'])
+        self.assertEqual(len(calls['live']), 21)
+        self.assertEqual(len(caught.exception.tool_calls), 21)
+        self.assertIn('20/20', calls['live'][-1]['result'])
         self.assertTrue(_Toolset.latest.session.rolled_back)
 
     def test_cancelled_tool_is_not_retried(self):

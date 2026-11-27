@@ -31,7 +31,16 @@ class FailureObservation(TypedDict, total=False):
 
 _DIAGNOSTIC_RE = re.compile(
     r"(?:\berror\b|\bfail(?:ed|ure)?\b|exception|mismatch|not found|undefined reference|"
-    r"timed out|assert(?:ion)?|denied|rejected|no such file)",
+    r"timed out|assert(?:ion)?|denied|rejected|no such file|"
+    r"hardware integrity|benchmark integrity|hardware_integrity|"
+    r"CFU_CONFORMANCE_CASE|dev test .+:\s*(?:FAIL|MISSING))",
+    re.IGNORECASE,
+)
+# Noise lines that carry an `[error]` sbt prefix or JVM simulator stack frames
+# and otherwise crowd out real HDL assertions / conformance mismatches.
+_NOISE_DIAGNOSTIC_RE = re.compile(
+    r"Picked up (?:JAVA_TOOL_OPTIONS|_JAVA_OPTIONS)\b|"
+    r"^\s*(?:\[[^\]]+\]\s*)?at\s+(?:java\.|scala\.|spinal\.sim\.|spinal\.core\.sim\.|sbt\.|sun\.)",
     re.IGNORECASE,
 )
 _SOURCE_LOCATION_RE = re.compile(
@@ -162,7 +171,9 @@ def source_locations(text: str, *, workdir: str = "", limit: int = 8) -> list[st
 _ACTIONABLE_RE = re.compile(
     r"width mismatch|value .+ is not a member|overloaded method|type mismatch|"
     r"not found|undefined reference|negative and cannot|assertion|"
-    r"requirement failed|literal value",
+    r"requirement failed|literal value|hardware integrity|benchmark integrity|hardware_integrity|"
+    r"CFU_CONFORMANCE_CASE|dev test .+:\s*(?:FAIL|MISSING)|"
+    r"^\s*(?:\[[^\]]+\]\s*)?FAILURE\b",
     re.IGNORECASE,
 )
 _PHASE_BANNER_RE = re.compile(
@@ -190,7 +201,7 @@ def _diagnostic_lines(text: str, *, limit: int = 12) -> list[str]:
     candidates: list[str] = []
     for raw in text.splitlines():
         line = raw.strip()
-        if not line or not _DIAGNOSTIC_RE.search(line):
+        if not line or _NOISE_DIAGNOSTIC_RE.search(line) or not _DIAGNOSTIC_RE.search(line):
             continue
         line = line[:500]
         if line not in candidates:
@@ -252,6 +263,9 @@ def build_failure_observation(
     signature = failure_signature(rung, category, result, text, workdir=workdir)
     diagnostics = _diagnostic_lines(text, limit=4)
     summary = "\n".join(diagnostics)
+    if not summary:
+        tail_lines = [raw.strip()[:500] for raw in text.splitlines() if raw.strip()][-4:]
+        summary = "\n".join(tail_lines)
     if not summary:
         summary = str(result.get("reason") or f"command exited with return code {returncode}")
     observation: FailureObservation = {

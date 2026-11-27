@@ -506,7 +506,9 @@ def implementation_conformance_step(kind: str) -> str:
         "dev": (
             "3. Prove the design with your own dev tests (`add_conformance_test`, "
             "`edit_conformance_test`, `run_conformance`); see the dev-test contract "
-            "below. Their result is EVIDENCE — the `sim` rung still owns correctness.\n"
+            "below. Whenever you edit hardware, you must execute `run_conformance` at "
+            "least once before `submit_stage`. Their result is EVIDENCE — the `sim` "
+            "rung still owns correctness.\n"
         ),
         "gate": (
             "3. Keep the conformance oracle honest with `write_conformance(oracle)`; "
@@ -541,6 +543,11 @@ def implementation_submit_instructions(state: Mapping[str, Any] | None, submit_n
         "completeness to save budget.\n"
         + verification_budget_block(state) + "\n"
         "A declaration is not verification evidence and does not relax any safety gate. "
+        "Before calling `submit_stage`, every edited domain must have a passing local "
+        "check on the current bytes (`check_hardware_elaboration` or `build_soc` for "
+        "hardware; `check_software_compile` or `build_software` for software); reserve "
+        "your final tool rounds to finish these local checks instead of exhausting "
+        "rounds and falling back to an avoidable draft. "
         "The gate rejects a submission that reports no applied change to a hardware "
         "and a software target on first delivery; repairs require applied changes "
         "to each failing domain and validated reuse of an unchanged healthy side."
@@ -985,6 +992,11 @@ may share function_id only when subfunction_id differs. Keep names and generated
 symbols unique; cfu_enable, cfu_memory_fence and counter helpers are reserved.
 Use multiple compute/control operations when they reduce measured end-to-end overhead;
 the hardware receives funct7 through raw_insn and must decode the complete pair.
+For the initial contract, prefer the smallest cohesive command set (typically 2-4
+high-ROI commands rather than a sprawling 6+ command ISA) with shallow, easily
+verifiable state/FSM semantics so the first implementation elaborates and passes
+end-to-end verification cleanly; defer secondary helper commands or aggressive
+microarchitectural complexity to later optimization rounds.
 Every NEW command must declare a `resources` list matching hardware CfuResource:
 CPU reads: {{storage: cpu, access: read, role: rs1|rs2}}; CPU write:
 {{storage: cpu, access: write, role: rd}}; vector reads: {{storage: vector,

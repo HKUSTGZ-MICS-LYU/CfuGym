@@ -160,6 +160,7 @@ class ImplementationToolset:
     checks_used: dict[str, int] = field(default_factory=lambda: {"hardware": 0, "software": 0})
     verifications_used: dict[str, int] = field(default_factory=dict)
     verification_results: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
+    last_conformance_hw_hash: str = ""
     readonly: ReadOnlyToolset = field(init=False)
     hardware_session: CodingSession = field(init=False)
     software_session: CodingSession = field(init=False)
@@ -415,6 +416,12 @@ class ImplementationToolset:
                 return self._verify(args, verification)
         return self.readonly.run(name, args)
 
+    def has_verification_budget(self, name: str) -> bool:
+        for verification in self.verifications:
+            if verification.name == name:
+                return self.verifications_used.get(name, 0) < verification.budget
+        return False
+
     def _verify(self, args: dict[str, Any], verification: Verification) -> str:
         if args and verification.parameters is None:
             return f"usage error: {verification.name} accepts no arguments"
@@ -428,6 +435,12 @@ class ImplementationToolset:
             workdir=str(self.toolbox.workdir),
         )
         self.verification_results.setdefault(verification.name, []).append(dict(result))
+        if verification.name == "build_soc":
+            self.hardware_session.record_check(result)
+        elif verification.name == "build_software":
+            self.software_session.record_check(result)
+        elif verification.name == "run_conformance":
+            self.last_conformance_hw_hash = self.hardware_session.candidate_hash()
         return render_check_result(result, label=verification.label,
                                    final_gate=verification.final_gate)
 
