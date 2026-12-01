@@ -46,7 +46,7 @@ DEFAULT_MARCH = "rv32imc_zicsr_zifencei"
 DEFAULT_C_STANDARD = "-std=gnu11"
 DEFAULT_WARMUP_HEAT = 1
 DEFAULT_GLOBAL_SCALE_FACTOR = 1
-MEASUREMENT_PROTOCOL = "cold_single_invocation_v1"
+MEASUREMENT_PROTOCOL = "cold_single_invocation_v2"
 
 def measurement_parameters() -> dict:
     """One Host protocol shared by preparation, integrity and checkpoint checks."""
@@ -242,12 +242,14 @@ def build_command(run_root: str, name: str, config: str) -> list[str]:
     )
     includes = " ".join([f"{rel}/support", f"{rel}/board", f"{rel}/include"])
     defines = " ".join(config_cflags(name, config))
+    no_inline = "1" if config == "profile" else "0"
     return [
         "make",
         "-C",
         "sw",
         "TARGET=vexii_soc",
         f"MARCH={DEFAULT_MARCH}",
+        f"NO_INLINE={no_inline}",
         f"MAIN={rel}/embench_main",
         f"BUILD={rel}/build",
         f"EXTRA_SOURCES={sources}",

@@ -211,8 +211,262 @@ class HuffbenchPatcher(BenchmarkPatcher):
         ])
 
 
+class MatmultIntSetupPatcher(BenchmarkPatcher):
+    """Move initial ArrayA/ArrayB memcpy out of the timed cold invocation."""
+
+    patch_id = "matmult_int_setup_isolation"
+    benchmark = "matmult-int"
+
+    def apply(self, sources: dict[str, str]) -> BenchmarkPatchResult:
+        filename = "matmult-int.c"
+        text = sources.get(filename)
+        if text is None:
+            return BenchmarkPatchResult(dict(sources))
+        init_old = (
+            "  for (OuterIndex = 0; OuterIndex < UPPERLIMIT; OuterIndex++)\n"
+            "    for (InnerIndex = 0; InnerIndex < UPPERLIMIT; InnerIndex++)\n"
+            "      ArrayB_ref[OuterIndex][InnerIndex] = RANDOM_VALUE;\n"
+            "}"
+        )
+        init_new = (
+            "  for (OuterIndex = 0; OuterIndex < UPPERLIMIT; OuterIndex++)\n"
+            "    for (InnerIndex = 0; InnerIndex < UPPERLIMIT; InnerIndex++)\n"
+            "      ArrayB_ref[OuterIndex][InnerIndex] = RANDOM_VALUE;\n"
+            "  memcpy (ArrayA, ArrayA_ref,\n"
+            "          UPPERLIMIT * UPPERLIMIT * sizeof (ArrayA[0][0]));\n"
+            "  memcpy (ArrayB, ArrayB_ref,\n"
+            "          UPPERLIMIT * UPPERLIMIT * sizeof (ArrayA[0][0]));\n"
+            "}"
+        )
+        body_old = (
+            "\tmemcpy (ArrayA, ArrayA_ref,\n"
+            "\t\tUPPERLIMIT * UPPERLIMIT * sizeof (ArrayA[0][0]));\n"
+            "\tmemcpy (ArrayB, ArrayB_ref,\n"
+            "\t\tUPPERLIMIT * UPPERLIMIT * sizeof (ArrayA[0][0]));"
+        )
+        body_new = (
+            "\tif (lsf_cnt > 0 || gsf_cnt > 0)\n"
+            "\t  {\n"
+            "\t    memcpy (ArrayA, ArrayA_ref,\n"
+            "\t\t    UPPERLIMIT * UPPERLIMIT * sizeof (ArrayA[0][0]));\n"
+            "\t    memcpy (ArrayB, ArrayB_ref,\n"
+            "\t\t    UPPERLIMIT * UPPERLIMIT * sizeof (ArrayA[0][0]));\n"
+            "\t  }"
+        )
+        if init_old not in text or body_old not in text:
+            return BenchmarkPatchResult(dict(sources))
+        updated = _replace_once(_replace_once(text, init_old, init_new), body_old, body_new)
+        result = dict(sources)
+        result[filename] = updated
+        return BenchmarkPatchResult(result, notes=[
+            "matmult_int_setup_isolation: moved initial ArrayA/ArrayB memcpy into initialise_benchmark()"
+        ])
+
+
+class Md5sumSetupPatcher(BenchmarkPatcher):
+    """Move message allocation & fill out of the timed md5sum body."""
+
+    patch_id = "md5sum_setup_isolation"
+    benchmark = "md5sum"
+
+    def apply(self, sources: dict[str, str]) -> BenchmarkPatchResult:
+        filename = "md5.c"
+        text = sources.get(filename)
+        if text is None:
+            return BenchmarkPatchResult(dict(sources))
+        init_old = "void\ninitialise_benchmark (void)\n{\n}"
+        init_new = (
+            "static uint8_t md5_input_msg[MSG_SIZE];\n\n"
+            "void\ninitialise_benchmark (void)\n{\n"
+            "  for (int i = 0; i < MSG_SIZE; i++)\n"
+            "    md5_input_msg[i] = (uint8_t) i;\n"
+            "}"
+        )
+        body_old = (
+            "\tinit_heap_beebs ((void *) heap, HEAP_SIZE);\n\n"
+            "\tuint8_t *msg = malloc_beebs(len);\n"
+            "\tfor (i = 0; i < len; i++){\n"
+            "\t  msg[i] = i;\n"
+            "\t}\n"
+            "\tmd5(msg, len);\n"
+            "\tfree_beebs(msg);"
+        )
+        body_new = (
+            "\tinit_heap_beebs ((void *) heap, HEAP_SIZE);\n"
+            "\tmd5(md5_input_msg, len);"
+        )
+        if init_old not in text or body_old not in text:
+            return BenchmarkPatchResult(dict(sources))
+        updated = _replace_once(_replace_once(text, init_old, init_new), body_old, body_new)
+        result = dict(sources)
+        result[filename] = updated
+        return BenchmarkPatchResult(result, notes=[
+            "md5sum_setup_isolation: moved message buffer initialization into initialise_benchmark()"
+        ])
+
+
+class NettleSha256SetupPatcher(BenchmarkPatcher):
+    """Move initial output buffer memset out of the timed cold invocation."""
+
+    patch_id = "nettle_sha256_setup_isolation"
+    benchmark = "nettle-sha256"
+
+    def apply(self, sources: dict[str, str]) -> BenchmarkPatchResult:
+        filename = "nettle-sha256.c"
+        text = sources.get(filename)
+        if text is None:
+            return BenchmarkPatchResult(dict(sources))
+        init_old = "void\ninitialise_benchmark (void)\n{\n}"
+        init_new = (
+            "void\ninitialise_benchmark (void)\n{\n"
+            "  memset (buffer, 0, sizeof (buffer));\n"
+            "}"
+        )
+        body_old = "      memset (buffer, 0, sizeof (buffer));"
+        body_new = "      if (lsf_cnt > 0 || gsf_cnt > 0)\n        memset (buffer, 0, sizeof (buffer));"
+        if init_old not in text or body_old not in text:
+            return BenchmarkPatchResult(dict(sources))
+        updated = _replace_once(_replace_once(text, init_old, init_new), body_old, body_new)
+        result = dict(sources)
+        result[filename] = updated
+        return BenchmarkPatchResult(result, notes=[
+            "nettle_sha256_setup_isolation: moved initial buffer memset into initialise_benchmark()"
+        ])
+
+
+class UdSetupPatcher(BenchmarkPatcher):
+    """Move initial matrix/RHS fill loop out of the timed cold invocation."""
+
+    patch_id = "ud_setup_isolation"
+    benchmark = "ud"
+
+    def apply(self, sources: dict[str, str]) -> BenchmarkPatchResult:
+        filename = "libud.c"
+        text = sources.get(filename)
+        if text is None:
+            return BenchmarkPatchResult(dict(sources))
+        init_old = "void\ninitialise_benchmark (void)\n{\n}"
+        init_new = (
+            "static void\nud_init_matrix (int n)\n{\n"
+            "  for (int i = 0; i <= n; i++)\n"
+            "    {\n"
+            "      long int w = 0;\n"
+            "      for (int j = 0; j <= n; j++)\n"
+            "        {\n"
+            "          a[i][j] = (i + 1) + (j + 1);\n"
+            "          if (i == j)\n"
+            "            a[i][j] *= 2;\n"
+            "          w += a[i][j];\n"
+            "        }\n"
+            "      b[i] = w;\n"
+            "    }\n"
+            "}\n\n"
+            "void\ninitialise_benchmark (void)\n{\n"
+            "  ud_init_matrix (5);\n"
+            "}"
+        )
+        body_old = (
+            "\t/* Init loop */\n"
+            "\tfor(i = 0; i <= n; i++)\n"
+            "\t  {\n"
+            "\t    w = 0;              /* data to fill in cells */\n"
+            "\t    for(j = 0; j <= n; j++)\n"
+            "\t      {\n"
+            "\t\ta[i][j] = (i + 1) + (j + 1);\n"
+            "\t\tif(i == j)            /* only once per loop pass */\n"
+            "\t\t  a[i][j] *= 2;\n"
+            "\t\tw += a[i][j];\n"
+            "\t      }\n"
+            "\t    b[i] = w;\n"
+            "\t  }"
+        )
+        body_new = "\tif (lsf_cnt > 0 || gsf_cnt > 0)\n\t  ud_init_matrix (n);"
+        if init_old not in text or body_old not in text:
+            return BenchmarkPatchResult(dict(sources))
+        updated = _replace_once(_replace_once(text, init_old, init_new), body_old, body_new)
+        result = dict(sources)
+        result[filename] = updated
+        return BenchmarkPatchResult(result, notes=[
+            "ud_setup_isolation: moved initial matrix fill loop into initialise_benchmark()"
+        ])
+
+
+class TarfindSetupPatcher(BenchmarkPatcher):
+    """Move synthetic archive creation out of the timed tarfind search loop."""
+
+    patch_id = "tarfind_setup_isolation"
+    benchmark = "tarfind"
+
+    def apply(self, sources: dict[str, str]) -> BenchmarkPatchResult:
+        filename = "tarfind.c"
+        text = sources.get(filename)
+        if text is None:
+            return BenchmarkPatchResult(dict(sources))
+        init_old = "void\ninitialise_benchmark (void)\n{\n}"
+        init_new = (
+            "static tar_header_t *tarfind_hdr;\n\n"
+            "void\ninitialise_benchmark (void)\n{\n"
+            "  init_heap_beebs ((void *) heap, HEAP_SIZE);\n"
+            "  tarfind_hdr = malloc_beebs (sizeof (tar_header_t) * ARCHIVE_FILES);\n"
+            "  for (int i = 0; i < ARCHIVE_FILES; i++)\n"
+            "    {\n"
+            "      tar_header_t *c = &tarfind_hdr[i];\n"
+            "      memset (c, 0, sizeof (tar_header_t));\n"
+            "      int flen = 5 + i % 94;\n"
+            "      c->isLink = '0';\n"
+            "      for (int p = 0; p < flen; p++)\n"
+            "        c->filename[p] = rand_beebs () % 26 + 65;\n"
+            "      c->size[0] = '0';\n"
+            "    }\n"
+            "}"
+        )
+        body_old = (
+            "\tinit_heap_beebs ((void *) heap, HEAP_SIZE);\n\n"
+            "\t// always create ARCHIVE_FILES files in the archive\n"
+            "\tint files = ARCHIVE_FILES;\n"
+            "\thdr = malloc_beebs(sizeof(tar_header_t) * files);\n"
+            "\tfor (i = 0; i < files; i++){\n"
+            "\t  // create record\n"
+            "\t  tar_header_t * c = & hdr[i];\n"
+            "\t  // initialize here for cache efficiency reasons\n"
+            "\t  memset(c, 0, sizeof(tar_header_t));\n"
+            "\t  int flen = 5 + i % 94; // vary file lengths\n"
+            "\t  c->isLink = '0';\n"
+            "\t  for(p = 0; p < flen; p++){\n"
+            "\t    c->filename[p] = rand_beebs() % 26 + 65;\n"
+            "\t  }\n"
+            "\t  c->size[0] = '0';\n"
+            "\t}"
+        )
+        body_new = (
+            "\tint files = ARCHIVE_FILES;\n"
+            "\thdr = tarfind_hdr;"
+        )
+        free_old = "\tfree_beebs(hdr);"
+        free_new = "\t/* Archive is owned by initialise_benchmark(). */"
+        if init_old not in text or body_old not in text or free_old not in text:
+            return BenchmarkPatchResult(dict(sources))
+        updated = _replace_once(
+            _replace_once(_replace_once(text, init_old, init_new), body_old, body_new),
+            free_old,
+            free_new,
+        )
+        result = dict(sources)
+        result[filename] = updated
+        return BenchmarkPatchResult(result, notes=[
+            "tarfind_setup_isolation: moved archive creation (init_heap/memset/rand_beebs) into initialise_benchmark()"
+        ])
+
+
 PATCHERS: tuple[BenchmarkPatcher, ...] = (
-    LocalScaleFactorPatcher(), StatemateSymbolPatcher(), HuffbenchPatcher(),
+    LocalScaleFactorPatcher(),
+    StatemateSymbolPatcher(),
+    HuffbenchPatcher(),
+    MatmultIntSetupPatcher(),
+    Md5sumSetupPatcher(),
+    NettleSha256SetupPatcher(),
+    UdSetupPatcher(),
+    TarfindSetupPatcher(),
 )
 
 

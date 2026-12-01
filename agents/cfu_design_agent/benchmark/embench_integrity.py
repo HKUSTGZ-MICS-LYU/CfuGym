@@ -15,7 +15,7 @@ import re
 import yaml
 
 INTEGRITY_VERSION = 1
-PROTOCOL = "cold_single_invocation_v1"
+PROTOCOL = "cold_single_invocation_v2"
 ENTRY_FUNCTIONS = frozenset({"benchmark", "warm_caches", "initialise_benchmark", "verify_benchmark"})
 _RESERVED = ENTRY_FUNCTIONS | {"main", "start_trigger", "stop_trigger", "initialise_board",
     "LOCAL_SCALE_FACTOR", "GLOBAL_SCALE_FACTOR", "WARMUP_HEAT", "USE_AGENT_CFU",

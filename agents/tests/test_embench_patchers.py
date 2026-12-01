@@ -390,5 +390,104 @@ class NativeHuffbenchOracleTest(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
 
+class SetupIsolationPatchersTest(unittest.TestCase):
+    def test_embench_setup_patchers_apply_and_compile_natively(self) -> None:
+        compiler = shutil.which("gcc")
+        cases = (
+            ("matmult-int", "matmult_int_setup_isolation"),
+            ("md5sum", "md5sum_setup_isolation"),
+            ("nettle-sha256", "nettle_sha256_setup_isolation"),
+            ("ud", "ud_setup_isolation"),
+            ("tarfind", "tarfind_setup_isolation"),
+        )
+        for name, patch_id in cases:
+            with self.subTest(benchmark=name):
+                patched = patchers.apply_benchmark_patches(name, _sources(name))
+                ids = [entry["id"] for entry in patched.patches]
+                self.assertIn(patch_id, ids)
+                self.assertTrue(any(patch_id in note for note in patched.notes))
+                if not compiler:
+                    continue
+                with tempfile.TemporaryDirectory(prefix=f"embench-setup-{name}-") as tmp:
+                    root = Path(tmp)
+                    support = root / "support"
+                    support.mkdir()
+                    for fname in ("support.h", "beebsc.h", "beebsc.c"):
+                        shutil.copyfile(REPO_ROOT / embench.EMBENCH_ROOT / "support" / fname, support / fname)
+                    src_dir = REPO_ROOT / embench.EMBENCH_ROOT / "src" / name
+                    for hdr in src_dir.glob("*.h"):
+                        shutil.copyfile(hdr, root / hdr.name)
+                    c_files = []
+                    for fname, text in patched.sources.items():
+                        path = root / fname
+                        path.write_text(text)
+                        c_files.append(str(path))
+                    driver = root / "driver.c"
+                    driver.write_text(
+                        '#include "support.h"\n'
+                        'int main(void) {\n'
+                        '  initialise_benchmark();\n'
+                        '  int r = benchmark();\n'
+                        '  return verify_benchmark(r) ? 0 : 1;\n'
+                        '}\n'
+                    )
+                    cmd = [
+                        compiler, "-std=gnu11", "-O2", "-DGLOBAL_SCALE_FACTOR=1",
+                        "-I" + str(support), "-I" + str(root),
+                        *c_files, str(support / "beebsc.c"), str(driver),
+                        "-lm", "-o", str(root / "bench"),
+                    ]
+                    built = subprocess.run(cmd, capture_output=True, text=True, timeout=20, check=False)
+                    self.assertEqual(built.returncode, 0, built.stdout + built.stderr)
+                    ran = subprocess.run([str(root / "bench")], capture_output=True, text=True, timeout=10, check=False)
+                    self.assertEqual(ran.returncode, 0, f"{name} verify_benchmark failed")
+
+    def test_custom_benchmarks_verify_natively_without_timed_digest(self) -> None:
+        compiler = shutil.which("gcc")
+        if not compiler:
+            self.skipTest("native GCC not installed")
+        for name in embench.list_custom_benchmarks(REPO_ROOT):
+            with self.subTest(benchmark=name):
+                patched = patchers.apply_benchmark_patches(name, _sources(name))
+                with tempfile.TemporaryDirectory(prefix=f"custom-verify-{name}-") as tmp:
+                    root = Path(tmp)
+                    support = root / "support"
+                    support.mkdir()
+                    for fname in ("support.h", "beebsc.h", "beebsc.c"):
+                        shutil.copyfile(REPO_ROOT / embench.EMBENCH_ROOT / "support" / fname, support / fname)
+                    c_files = []
+                    for fname, text in patched.sources.items():
+                        path = root / fname
+                        path.write_text(text)
+                        c_files.append(str(path))
+                    driver = root / "driver.c"
+                    driver.write_text(
+                        '#include "support.h"\n'
+                        'int main(void) {\n'
+                        '  initialise_benchmark();\n'
+                        '  int r = benchmark();\n'
+                        '  return verify_benchmark(r) ? 0 : 1;\n'
+                        '}\n'
+                    )
+                    cmd = [
+                        compiler, "-std=gnu11", "-O2", "-DGLOBAL_SCALE_FACTOR=1",
+                        "-I" + str(support), *c_files, str(support / "beebsc.c"), str(driver),
+                        "-lm", "-o", str(root / "bench"),
+                    ]
+                    built = subprocess.run(cmd, capture_output=True, text=True, timeout=20, check=False)
+                    self.assertEqual(built.returncode, 0, built.stdout + built.stderr)
+                    ran = subprocess.run([str(root / "bench")], capture_output=True, text=True, timeout=10, check=False)
+                    self.assertEqual(ran.returncode, 0, f"{name} verify_benchmark failed")
+
+    def test_build_command_disables_no_inline_for_reference_and_cfu(self) -> None:
+        ref_cmd = embench.build_command("agents/generated/runs/r1", "ntt", "reference")
+        cfu_cmd = embench.build_command("agents/generated/runs/r1", "ntt", "cfu")
+        prof_cmd = embench.build_command("agents/generated/runs/r1", "ntt", "profile")
+        self.assertIn("NO_INLINE=0", ref_cmd)
+        self.assertIn("NO_INLINE=0", cfu_cmd)
+        self.assertIn("NO_INLINE=1", prof_cmd)
+        self.assertEqual(embench.MEASUREMENT_PROTOCOL, "cold_single_invocation_v2")
+
+
 if __name__ == "__main__":
     unittest.main()

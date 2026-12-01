@@ -24,11 +24,36 @@ static byte huffbench_decoded[HUFFBENCH_TEST_SIZE];
 static int huffbench_reference_ready;
 static int huffbench_completed;
 
+static void huffbench_prepare_buffers(void)
+{
+  /* Reset every observable field, not struct padding or stale output. */
+  huffbench_observed.length = 0;
+  huffbench_decode_input.length = huffbench_reference.length;
+  for (size_t i = 0; i < 256; ++i)
+    {
+      huffbench_observed.code[i] = 0;
+      huffbench_observed.clen[i] = 0;
+      huffbench_decode_input.code[i] = huffbench_reference.code[i];
+      huffbench_decode_input.clen[i] = huffbench_reference.clen[i];
+    }
+  for (size_t i = 0; i < HUFFBENCH_CAPACITY; ++i)
+    {
+      huffbench_observed.bytes[i] = 0;
+      huffbench_decode_input.bytes[i] = huffbench_reference.bytes[i];
+    }
+  for (size_t i = 0; i < HUFFBENCH_TEST_SIZE; ++i)
+    {
+      huffbench_input[i] = orig_data[i];
+      huffbench_decoded[i] = orig_data[i] ^ 0xffu;
+    }
+}
+
 void initialise_benchmark(void)
 {
   huffbench_completed = 0;
   huffbench_reference_ready = huffbench_reference_encode(
       orig_data, HUFFBENCH_TEST_SIZE, &huffbench_reference);
+  huffbench_prepare_buffers();
 }
 
 static int __attribute__((noinline))
@@ -38,31 +63,12 @@ benchmark_body(unsigned int lsf, unsigned int gsf)
   for (unsigned int local = 0; local < lsf; ++local)
     for (unsigned int global = 0; global < gsf; ++global)
       {
-        /* Reset every observable field, not struct padding or stale output. */
-        huffbench_observed.length = 0;
-        huffbench_decode_input.length = huffbench_reference.length;
-        for (size_t i = 0; i < 256; ++i)
-          {
-            huffbench_observed.code[i] = 0;
-            huffbench_observed.clen[i] = 0;
-            huffbench_decode_input.code[i] = huffbench_reference.code[i];
-            huffbench_decode_input.clen[i] = huffbench_reference.clen[i];
-          }
-        for (size_t i = 0; i < HUFFBENCH_CAPACITY; ++i)
-          {
-            huffbench_observed.bytes[i] = 0;
-            huffbench_decode_input.bytes[i] = huffbench_reference.bytes[i];
-          }
-        for (size_t i = 0; i < HUFFBENCH_TEST_SIZE; ++i)
-          {
-            huffbench_input[i] = orig_data[i];
-          }
+        if (local > 0 || global > 0)
+          huffbench_prepare_buffers();
         if (!huffbench_reference_ready ||
             !huffbench_encode(huffbench_input, HUFFBENCH_TEST_SIZE,
                               &huffbench_observed))
           return -1;
-        for (size_t i = 0; i < HUFFBENCH_TEST_SIZE; ++i)
-          huffbench_decoded[i] = orig_data[i] ^ 0xffu;
         if (!huffbench_decode(&huffbench_decode_input, huffbench_decoded,
                               HUFFBENCH_TEST_SIZE))
           return -1;
