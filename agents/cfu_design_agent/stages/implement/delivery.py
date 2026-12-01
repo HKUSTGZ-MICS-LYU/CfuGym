@@ -18,7 +18,8 @@ class DeliveryTransaction:
         from . import intrinsics
 
         self.toolbox = toolbox
-        paths = set(tools.design_workspace_paths(state.get("run_root", "")).values())
+        hw_lang = tools.normalize_hw_lang(state.get("hw_lang"))
+        paths = set(tools.design_workspace_paths(state.get("run_root", ""), hw_lang=hw_lang).values())
         paths.update(path for path, _ in stage_services._software_targets(state, toolbox))
         header = intrinsics.intrinsics_header_path(state)
         if header:
@@ -66,7 +67,8 @@ def _validate_targets(state, toolbox, edit_blocks, file_blocks, patch_text, doma
     domain = domain or state.get("_implementation_domain", "")
     if domain not in ("", "hardware", "software"):
         raise ValueError(f"unknown implementation delivery domain: {domain}")
-    hardware = set(tools.design_workspace_paths(state.get("run_root", "")).values())
+    hw_lang = tools.normalize_hw_lang(state.get("hw_lang"))
+    hardware = set(tools.design_workspace_paths(state.get("run_root", ""), hw_lang=hw_lang).values())
     software = {path for path, _ in stage_services._software_targets(state, toolbox)}
     allowed = hardware if domain == "hardware" else software if domain == "software" else hardware | software
     allowed = {toolbox.normalize(path) for path in allowed}

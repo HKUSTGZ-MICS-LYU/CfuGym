@@ -343,7 +343,12 @@ def _validate_entry(item: Any, state: Mapping[str, Any], toolbox: RepoToolbox,
     # hashing helpers. A formerly direct scaffold name may now select an overlay;
     # its unchanged tracked bytes are no longer the bytes read_file would show.
     from . import tools as tools_mod
-    redirected = tools_mod.redirect_target(path, str(toolbox.run_root or ""), toolbox.embench_benchmark)
+    redirected = tools_mod.redirect_target(
+        path,
+        str(toolbox.run_root or ""),
+        toolbox.embench_benchmark,
+        hw_lang=str(getattr(toolbox, "hw_lang", "spinal") or "spinal"),
+    )
     if (redirected and (toolbox.workdir / redirected).is_file()
             and toolbox.is_read_allowed(redirected)):
         return None

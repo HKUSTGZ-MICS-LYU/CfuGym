@@ -97,9 +97,9 @@ _READ_ONLY_PLATFORM_FILES = ("AgentCfuLib.scala",)
 
 _READ_ONLY_NOTE = (
     "read-only platform note: this failure references {name}, which is a read-only "
-    "platform file and cannot be edited. Fix the instruction table or datapath in "
-    "AgentCfu.scala (or AgentCfuFiber.scala); if the platform itself is wrong, "
-    "report the defect instead of editing it."
+    "platform file and cannot be edited. Fix the design in your active hardware "
+    "overlay (`AgentCfuVerilog.v` in verilog mode, or `AgentCfu.scala`/`AgentCfuFiber.scala` "
+    "in spinal mode); if the platform itself is wrong, report the defect instead of editing it."
 )
 
 

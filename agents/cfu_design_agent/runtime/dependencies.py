@@ -47,7 +47,8 @@ def input_fingerprints(state: dict[str, Any]) -> dict[str, str]:
     """Recompute ordered stage inputs from authoritative contract and source bytes."""
     root = Path(state.get("workdir", ".")).resolve()
     run_root = str(state.get("run_root", "") or "")
-    hw = {path: _source_hash(root, path) for path in design_workspace_paths(run_root).values()} if run_root else {}
+    hw_lang = str(state.get("hw_lang", "spinal") or "spinal")
+    hw = {path: _source_hash(root, path) for path in design_workspace_paths(run_root, hw_lang=hw_lang).values()} if run_root else {}
     project = state.get("benchmark_project") or {}
     sw_paths = set(state.get("changed_sw_files", []) or [])
     sw_paths.update(path for path in (project.get("source_path"), project.get("header_path")) if path)
@@ -75,6 +76,8 @@ def input_fingerprints(state: dict[str, Any]) -> dict[str, str]:
     from . import hardware_integrity
     hw_input = _hash({"isa": isa, "hardware": hw,
                       "hardware_integrity_version": hardware_integrity.VERSION})
+    if hw_lang == "verilog":
+        hw_input = _hash({"hardware": hw_input, "hw_lang": hw_lang})
     sw_input = _hash({"isa": isa, "software": sw})
     # Old checkpoints retain their exact fingerprint vocabulary. New hardware
     # includes the same declared clock frequency as simulation and Vivado.
@@ -175,7 +178,8 @@ def completed_gate_inputs(state: dict[str, Any], *, resume: bool = False) -> Non
                 raise ValueError(f"checkpoint gate {name} has stale or missing input fingerprint")
             if name in {"implementation_hw", "hw_build", "hw_conformance", "sim", "cost"}:
                 run_root = str(state.get("run_root", "") or "")
-                hw_paths = design_workspace_paths(run_root).values() if run_root else ()
+                hw_lang = str(state.get("hw_lang", "spinal") or "spinal")
+                hw_paths = design_workspace_paths(run_root, hw_lang=hw_lang).values() if run_root else ()
                 if not hw_paths or any(_source_hash(Path(state["workdir"]).resolve(), path) == "missing"
                                        for path in hw_paths):
                     raise ValueError(f"checkpoint gate {name} lacks hardware source files")

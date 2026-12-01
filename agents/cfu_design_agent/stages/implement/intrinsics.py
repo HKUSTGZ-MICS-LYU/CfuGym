@@ -18,9 +18,12 @@ from ...state import CfuDesignState
 
 
 def _hardware_candidate_hash(state: CfuDesignState, toolbox: RepoToolbox) -> str:
-    """Hash both overlay files plus the normalized ISA/configuration contract."""
+    """Hash active overlay files plus the normalized ISA/configuration contract."""
+    hw_lang = tools.normalize_hw_lang(state.get("hw_lang"))
     payload: dict[str, Any] = {"isa_hash": _isa_digest(state), "sources": {}}
-    for path in sorted(tools.design_workspace_paths(state.get("run_root", "")).values()):
+    if hw_lang == "verilog":
+        payload["hw_lang"] = hw_lang
+    for path in sorted(tools.design_workspace_paths(state.get("run_root", ""), hw_lang=hw_lang).values()):
         try:
             text = toolbox.read_text(path, limit=2_000_000)
         except (AttributeError, OSError, PolicyError):
@@ -62,7 +65,8 @@ def _software_candidate_hash(toolbox: RepoToolbox, targets: list[tuple[str, str]
 
 def _design_source_hashes(state: CfuDesignState, toolbox: RepoToolbox) -> dict[str, str]:
     """Hash the editable HW/SW sources, excluding contracts and generated products."""
-    hardware_paths = tools.design_workspace_paths(state.get("run_root", "")).values()
+    hw_lang = tools.normalize_hw_lang(state.get("hw_lang"))
+    hardware_paths = tools.design_workspace_paths(state.get("run_root", ""), hw_lang=hw_lang).values()
     try:
         software_targets = stage_services._software_targets(state, toolbox)
     except (AttributeError, OSError, PolicyError):

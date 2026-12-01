@@ -4,7 +4,7 @@ from __future__ import annotations
 
 
 from ...flow import evaluations, gates as gates_mod, ladder, outcome
-from ...runtime import effects, commands as commands_mod, hardware_integrity, rtl_snapshot, stage_services
+from ...runtime import coding_tools, effects, commands as commands_mod, hardware_integrity, rtl_snapshot, stage_services
 from ...runtime.tools import SOC_WORKSPACE_SUBDIR
 from ...stages.implement import intrinsics
 from ...state import CfuDesignState
@@ -91,6 +91,13 @@ def generate_soc(state: CfuDesignState) -> CfuDesignState:
     rtl = commands_mod._soc_rtl_path(state)
     if not errors and rtl is not None and not rtl.is_file():
         errors.append(f"SoC generation produced no RTL at {state.get('run_root')}/{SOC_WORKSPACE_SUBDIR}/MiCoSoc.v")
+
+    if not errors and rtl is not None and all(r.get("returncode") == 0 for r in results):
+        lint_results = coding_tools.run_verilog_lint(state, toolbox, rtl, stage="validation", rung=rung)
+        results.extend(lint_results)
+        failed_lint = next((item for item in lint_results if item.get("returncode") not in (0, None)), None)
+        if failed_lint is not None:
+            errors.append(f"Verilog lint/synthesis check failed: {failed_lint.get('command', '')[:200]}")
 
     if not errors and rtl is not None and all(r.get("returncode") == 0 for r in results):
         before = encoding_evidence.get("candidate_hash")

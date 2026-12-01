@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from typing import Any, Literal, TypedDict
-from .schemas import AgentMode, InputKind, Visibility
+from .schemas import AgentMode, HardwareLanguage, InputKind, Visibility
 
 
 class RunConfig(TypedDict, total=False):
@@ -44,6 +44,7 @@ class RunConfig(TypedDict, total=False):
     loop_patience: int
     max_evals: int
     visibility: Visibility
+    hw_lang: HardwareLanguage
     skip_sim: bool
     skip_yosys: bool
     skip_cost: bool

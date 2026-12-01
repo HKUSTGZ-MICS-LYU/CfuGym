@@ -93,7 +93,7 @@ def run_agent(
                 previous = snapshot.values
                 # Historical defaults interpret missing checkpoint fields; never
                 # retarget an old run when the default for new runs changes.
-                defaults = {"cost_backend": "yosys", "fpga_part": "xc7a200tsbg484-1", "target_frequency_mhz": 100.0,
+                defaults = {"hw_lang": "spinal", "cost_backend": "yosys", "fpga_part": "xc7a200tsbg484-1", "target_frequency_mhz": 100.0,
                             "eda_timeout": 3600, "vivado_threads": 4, "validation_mode": "serial",
                             "max_yosys_cells": cost_budget.DEFAULT_MAX_CELLS}
                 for key, value in (initial_state.get("resume_eda_options") or {}).items():

@@ -218,6 +218,11 @@ def render_report(state: CfuDesignState) -> str:
         f"Status: {state.get('status', '')}",
         f"Termination: {state.get('termination_reason', '')}",
         f"Run root: {state.get('run_root', '')}",
+        *(
+            [f"Hardware language: {state.get('hw_lang')}"]
+            if str(state.get("hw_lang") or "spinal").strip().lower() != "spinal"
+            else []
+        ),
         "",
     ]
     if state.get("implementation_design_type") == "draft":

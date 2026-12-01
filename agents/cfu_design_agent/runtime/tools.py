@@ -128,13 +128,18 @@ ALLOW_WRITE_ROOTS = (
 )
 
 # The only files a design agent may write for hardware. They are seeded from the
-# tracked scaffolds and compiled over them as a same-package overlay. The shared
-# AgentCfuLib.scala platform is deliberately absent: it is compiled from the
-# repository copy and cannot be overlaid, replaced or deleted by a run.
+# tracked scaffolds and compiled over them as a same-package overlay (spinal) or
+# inlined via AgentCfuVerilogHost (verilog). The shared AgentCfuLib.scala
+# platform is deliberately absent: it is compiled from the repository copy and
+# cannot be overlaid, replaced or deleted by a run.
 DESIGN_SOURCE_FILES = (
     "src/main/scala/vexiiriscv/soc/mico/AgentCfu.scala",
     "src/main/scala/vexiiriscv/soc/mico/AgentCfuFiber.scala",
 )
+VERILOG_DESIGN_SOURCE_FILES = (
+    "src/main/scala/vexiiriscv/soc/mico/AgentCfuVerilog.v",
+)
+ALL_DESIGN_SOURCE_FILES = DESIGN_SOURCE_FILES + VERILOG_DESIGN_SOURCE_FILES
 DESIGN_SCAFFOLD_ROOT = "src/main/scala/vexiiriscv/soc/mico"
 DESIGN_WORKSPACE_SUBDIR = "workspace/design"
 SOC_WORKSPACE_SUBDIR = "workspace/soc"
@@ -153,6 +158,33 @@ DEFAULT_CONTEXT_FILES = (
     "src/main/scala/vexiiriscv/soc/mico/MiCoSocParam.scala",
     "src/main/scala/vexiiriscv/soc/mico/MiCoSoc.scala",
 )
+
+VERILOG_CONTEXT_FILES = (
+    "skills/cfu-designer/SKILL.md",
+    "skills/cfu-designer/references/acceleration-patterns.md",
+    "skills/cfu-designer/references/roofline-analysis.md",
+    "skills/cfu-designer/references/validation-flow.md",
+    "skills/cfu-designer/references/yosys-cost-flow.md",
+    "skills/cfu-designer/references/vector-rf-vpu-pattern.md",
+    "src/main/scala/vexiiriscv/soc/mico/AgentCfuVerilog.v",
+    "src/main/scala/vexiiriscv/soc/mico/MiCoSocParam.scala",
+    "src/main/scala/vexiiriscv/soc/mico/MiCoSoc.scala",
+)
+
+
+def normalize_hw_lang(hw_lang: str | None = None) -> str:
+    value = str(hw_lang or "spinal").strip().lower()
+    if value not in ("spinal", "verilog"):
+        raise ValueError(f"unsupported hw_lang: {hw_lang!r}; expected 'spinal' or 'verilog'")
+    return value
+
+
+def design_source_files(hw_lang: str | None = None) -> tuple[str, ...]:
+    return VERILOG_DESIGN_SOURCE_FILES if normalize_hw_lang(hw_lang) == "verilog" else DESIGN_SOURCE_FILES
+
+
+def default_context_files(hw_lang: str | None = None) -> tuple[str, ...]:
+    return VERILOG_CONTEXT_FILES if normalize_hw_lang(hw_lang) == "verilog" else DEFAULT_CONTEXT_FILES
 
 PROFILE_RE = re.compile(r"(?P<name>[A-Z0-9_]+_PROFILE)\s+(?P<body>.*)")
 # Summary line printed by skills/cfu-designer/scripts/yosys_cost_report.py.
@@ -176,6 +208,7 @@ class RepoToolbox:
     # Set by the host stage factory for prepared Embench runs. Direct synthetic
     # tool fixtures remain independent of benchmark preparation.
     enforce_embench_integrity: bool = False
+    hw_lang: str = "spinal"
 
     def __post_init__(self) -> None:
         self.workdir = self.workdir.resolve()
@@ -481,7 +514,7 @@ class RepoToolbox:
         if not self.run_root:
             raise PolicyError("cannot seed a design workspace without a run root")
         seeded: list[str] = []
-        for source, overlay in design_workspace_paths(self.run_root).items():
+        for source, overlay in design_workspace_paths(self.run_root, hw_lang=self.hw_lang).items():
             text = self.read_text(source, limit=1_000_000)
             if self.dry_run:
                 seeded.append(overlay)
@@ -500,12 +533,20 @@ class RepoToolbox:
         if not self.run_root:
             raise ValueError("cannot resolve a target without a run root")
         target = self.expand_run_dir(target)
-        resolved = redirect_target(target, self.run_root, self.embench_benchmark)
+        resolved = redirect_target(target, self.run_root, self.embench_benchmark, hw_lang=self.hw_lang)
         if not resolved and self._is_run_workspace_target(target):
             resolved = self.normalize(target)
         if not resolved:
             raise ValueError(f"path is not a writable design target: {target}")
         resolved = self.normalize(resolved)
+        # Refuse cross-language design overlays (e.g. editing AgentCfu.scala in verilog mode).
+        design_prefix = f"{self.run_root.strip('/')}/{DESIGN_WORKSPACE_SUBDIR}/"
+        if resolved.startswith(design_prefix):
+            allowed_overlays = set(design_workspace_paths(self.run_root, hw_lang=self.hw_lang).values())
+            if resolved not in allowed_overlays:
+                raise ValueError(
+                    f"path is not a writable design target for hw_lang={self.hw_lang}: {target}"
+                )
         if not resolved.startswith(f"{self.run_root.strip('/')}/workspace/") or not self.is_write_allowed(resolved):
             raise ValueError(f"path is not a writable design target: {target}")
         return resolved
@@ -713,6 +754,7 @@ class RepoToolbox:
             embench_benchmark=self.embench_benchmark,
             apply_patch=self.apply_patch,
             enforce_embench_integrity=self.enforce_embench_integrity,
+            hw_lang=self.hw_lang,
         )
 
     def copy_tree(self, src_rel: str, dst_rel: str) -> str:
@@ -786,18 +828,18 @@ def design_workspace_rel(run_root: str, name: str) -> str:
     return f"{run_root.strip('/')}/{DESIGN_WORKSPACE_SUBDIR}/{name}"
 
 
-def design_workspace_paths(run_root: str) -> dict[str, str]:
-    """Map each tracked scaffold to its run-workspace overlay path."""
+def design_workspace_paths(run_root: str, hw_lang: str | None = None) -> dict[str, str]:
+    """Map each tracked scaffold for ``hw_lang`` to its run-workspace overlay path."""
     return {
         source: design_workspace_rel(run_root, Path(source).name)
-        for source in DESIGN_SOURCE_FILES
+        for source in design_source_files(hw_lang)
     }
 
 
-def design_scaffold_name(rel_path: str) -> str:
-    """Return the AgentCfu*.scala basename if rel_path points at a design file."""
+def design_scaffold_name(rel_path: str, hw_lang: str | None = None) -> str:
+    """Return the scaffold basename if rel_path points at an active design file."""
     name = Path(rel_path).name
-    if name in {Path(source).name for source in DESIGN_SOURCE_FILES}:
+    if name in {Path(source).name for source in design_source_files(hw_lang)}:
         return name
     return ""
 
@@ -825,7 +867,13 @@ def embench_source_target(target: str, benchmark: str) -> str:
     return ""
 
 
-def redirect_target(target: str, run_root: str, embench_benchmark: str = "") -> str:
+def redirect_target(
+    target: str,
+    run_root: str,
+    embench_benchmark: str = "",
+    *,
+    hw_lang: str | None = None,
+) -> str:
     """Map an LLM-named repo path to its writable workspace path.
 
     Returns "" when the path is not a redirectable source file. Callers treat
@@ -834,8 +882,9 @@ def redirect_target(target: str, run_root: str, embench_benchmark: str = "") -> 
     embench_file = embench_source_target(target, embench_benchmark)
     if embench_file:
         return embench_cfu_rel(run_root, embench_benchmark, embench_file)
-    name = design_scaffold_name(target)
-    if name and target in DESIGN_SOURCE_FILES:
+    active = design_source_files(hw_lang)
+    name = design_scaffold_name(target, hw_lang=hw_lang)
+    if name and target in active:
         return design_workspace_rel(run_root, name)
     return ""
 

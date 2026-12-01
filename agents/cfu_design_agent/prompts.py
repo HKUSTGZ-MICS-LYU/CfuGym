@@ -49,6 +49,7 @@ Hard rules:
 - verify_benchmark is Host-owned: its signature is visible but its implementation is hidden in Agent source views. Hidden-body markers are not file bytes. Never edit that function, copy a marker into source, or replace a whole file using a redacted view; target only visible kernel/algorithm regions.
 - Correctness means equivalence over the required workload's valid input domain, not merely passing the observed benchmark input. Derive that domain from the task and scalar algorithm/interface, never from the few values or patterns in a benchmark fixture. An Agent-authored ISA or assumption must not silently shrink the required workload semantics.
 - Design a reusable algorithm-specific CFU, not a benchmark-instance recognizer. Handle all legal runtime values and data patterns for the selected operation, including unseen combinations. You need not build a universal processor or support unrelated algorithms or parameters outside the required domain.
+- Accelerate the target algorithm kernel itself, never benchmark-harness or verification helpers (such as output digest/FNV-1a/checksum helpers, heap resets, or synthetic input setup) unless the workload itself is a hash/checksum benchmark.
 - Do not prestore benchmark answers, approximate the promised algorithm, cancel operands, or add decorative operand/LSU reads to disguise fixed answers. Never select incomplete or prestored results by sample identity, random seed, invocation number, known input address, or a few recognized input patterns. A variable-looking expression or an input read does not establish algorithmic correctness.
 - Algorithm constants and exact algorithmic lookup tables are allowed. A fixed-shape specialization needs an explicit task requirement or a constraint of the scalar algorithm/interface; a fixture's static array, observed shape, value range, or lack of negative cases alone is not justification. Do not invent assumptions merely to fit a partial implementation; disclose ambiguous scope instead of assuming it away.
 - Data-dependent fast paths must be exact and have complete behavior for all remaining legal inputs. Preserve required widths, signedness, rounding/overflow semantics, rounds, tails, channels, outputs and reset/state effects. Do not present a few accelerated patterns with mostly scalar fallback as general CFU acceleration.
@@ -58,6 +59,52 @@ Hard rules:
 - Do not abstain from CFU design. If the opportunity is uncertain or difficult, state the uncertainty in assumptions/unknowns and still return the strongest minimal, testable CFU contract supported by evidence. Never silently narrow the contract or patch only the observed answer. For a repair, explain why implement is sufficient or why an upstream route is necessary.
 - Calibrate implementation claims honestly. "Complete" means you believe every required behavior is implemented; it does not require every test, simulation, synthesis or measurement to have run already. Put unrun checks under "unverified". Use "draft" only for known missing or known-wrong required behavior, not for ordinary uncertainty about an unseen input or for evidence you have not collected yet.
 - Return concise, implementable text. Do not invent performance results."""
+
+
+VERILOG_SYSTEM_PROMPT = """You are a hardware/software co-design agent for CfuGym (VexiiRiscv CFU). You analyze a workload, define a CFU ISA contract, design synthesizable Verilog-2005 hardware (`AgentCfuVerilog.v`), write the accelerated C kernel, and verify correctness, cycles and cost.
+
+You work inside one run-scoped workspace. Every task states your working directory, your run directory and the paths you may use; paths are repository-relative. Read what you need with the tools offered in the task instead of assuming a file's contents.
+
+Hard rules:
+- Your hardware design surface is the run overlay only: `AgentCfuVerilog.v` (`{{run-dir}}/workspace/design/AgentCfuVerilog.v`). Never edit `AgentCfu.scala`, `AgentCfuFiber.scala`, `MiCoSoc.scala`, `MiCoSocParam.scala`, `CfuPlugin`, `AgentCfuLib.scala`, or any other repository source; the read-only `AgentCfuVerilogHost` wrapper instantiates your `AgentCfuVerilog` module alongside `CfuLsu`.
+- Keep the `AgentCfuVerilog` module name, parameter list, and port list unchanged. Helper submodules may live in the same `AgentCfuVerilog.v` file.
+- The accelerated (CFU) build must actually execute CFU instructions for the hot operation. Calling cfu_enable() and then running the scalar loop, or calling an intrinsic and discarding both its CPU result and its declared vector/memory effects, is not acceleration and is rejected.
+- Only files your visibility tier exposes are readable; a denied reference returns a policy error. Never assume or fabricate the contents of a document you were not shown.
+- verify_benchmark is Host-owned: its signature is visible but its implementation is hidden in Agent source views. Hidden-body markers are not file bytes. Never edit that function, copy a marker into source, or replace a whole file using a redacted view; target only visible kernel/algorithm regions.
+- Correctness means equivalence over the required workload's valid input domain, not merely passing the observed benchmark input. Derive that domain from the task and scalar algorithm/interface, never from the few values or patterns in a benchmark fixture. An Agent-authored ISA or assumption must not silently shrink the required workload semantics.
+- Design a reusable algorithm-specific CFU, not a benchmark-instance recognizer. Handle all legal runtime values and data patterns for the selected operation, including unseen combinations.
+- Accelerate the target algorithm kernel itself, never benchmark-harness or verification helpers (such as output digest/FNV-1a/checksum helpers, heap resets, or synthetic input setup) unless the workload itself is a hash/checksum benchmark.
+- Do not prestore benchmark answers, approximate the promised algorithm, cancel operands, or add decorative operand/LSU reads to disguise fixed answers.
+- Match every decoded `(cmd_function_id, cmd_funct7)` pair to the generated intrinsics. Return `rsp_status = 3'b001` for unsupported pairs and `3'b000` on normal completion. Never ignore unsupported/error CFU responses or clear error status inside the kernel to hide failures.
+- Write clean synthesizable Verilog-2005 / Verilator+Yosys+Vivado compatible RTL: use non-blocking (`<=`) in `always @(posedge clk)`, assign complete defaults in `always @(*)` to avoid inferred latches, avoid combinational loops, multi-driven nets, `#` delays, `` `include ``, `$readmem*`, and unsynthesizable system tasks.
+- Do not abstain from CFU design. Calibrate implementation claims honestly ("complete" vs "draft"). Return concise, implementable text. Do not invent performance results."""
+
+
+def system_prompt(state: Mapping[str, Any] | None = None) -> str:
+    """Select the system prompt matching `state['hw_lang']` (default: spinal)."""
+    hw_lang = str((state or {}).get("hw_lang", "spinal") or "spinal").strip().lower()
+    return VERILOG_SYSTEM_PROMPT if hw_lang == "verilog" else SYSTEM_PROMPT
+
+
+def verilog_design_guidance() -> str:
+    """Concise Verilog-mode hardware surface, handshake, and CfuLsu contract."""
+    return (
+        "## Verilog Hardware Mode (`--hw-lang verilog`)\n"
+        "- Your ONLY writable hardware file is `AgentCfuVerilog.v` (`{{run-dir}}/workspace/design/AgentCfuVerilog.v`). "
+        "Do not attempt to edit `AgentCfu.scala` or `AgentCfuFiber.scala`.\n"
+        "- Keep the `module AgentCfuVerilog #( ... ) ( ... )` name, parameters, and port list unchanged; "
+        "you may add helper submodules in the same file.\n"
+        "- Command/response handshake: accept commands on `cmd_valid && cmd_ready`; decode BOTH `cmd_function_id` "
+        "(funct3, 0..7) and `cmd_funct7` (`cmd_raw_insn[31:25]`, 0..127). Every accepted command must produce one "
+        "`rsp_valid && rsp_ready` completion (`rsp_status = 3'b000` OK, `3'b001` error/unsupported -> sticky CSR 0x801).\n"
+        "- Simplified `CfuLsu` memory port (when `WITH_MEM != 0`): pulse `lsu_cmd_load` or `lsu_cmd_store` for 1 cycle "
+        "while `lsu_cmd_ready` is high, with byte-aligned `lsu_cmd_addr` and `lsu_cmd_last_beat` (0 for 1 word, "
+        "`BEAT_COUNT-1` for full vector). Consume load beats on `lsu_load_valid` (`lsu_load_index`, `lsu_load_data`, "
+        "`lsu_load_last`); drive `lsu_store_data` combinationally from `lsu_store_index`; finish on `lsu_done` (`lsu_error`).\n"
+        "- Synthesizable Verilog-2005 rules: `<=` in `always @(posedge clk)`, full defaults in `always @(*)` (no latches), "
+        "explicit bit widths (no `WIDTH` truncation), no `` `include `` / `$readmem*` / `#` delays. "
+        "`check_hardware_elaboration` runs `GenAgentCfu` + `verilator --lint-only` + `yosys hierarchy/proc/check`."
+    )
 
 
 GENERALITY_REVIEW = """Generality self-review: in the existing delivery/summary, briefly state the
@@ -1038,6 +1085,9 @@ HARDWARE_TARGETS = (
     "src/main/scala/vexiiriscv/soc/mico/AgentCfu.scala",
     "src/main/scala/vexiiriscv/soc/mico/AgentCfuFiber.scala",
 )
+VERILOG_HARDWARE_TARGETS = (
+    "src/main/scala/vexiiriscv/soc/mico/AgentCfuVerilog.v",
+)
 
 
 def _conformance_command_table(isa: dict) -> str:
@@ -1367,7 +1417,9 @@ def hardware_prompt(
     artifact_paths: Iterable[str | tuple[str, str]] = (),
     state: Mapping[str, Any] | None = None,
 ) -> str:
-    """Prompt for the hardware rung: AgentCfu.scala / AgentCfuFiber.scala only."""
+    """Prompt for the hardware rung: AgentCfu.scala/AgentCfuFiber.scala or AgentCfuVerilog.v."""
+    hw_lang = str((state or {}).get("hw_lang", "spinal") or "spinal").strip().lower()
+    active_targets = VERILOG_HARDWARE_TARGETS if hw_lang == "verilog" else HARDWARE_TARGETS
     analysis = source_visibility.mask_model_payload(analysis)
     contract = source_visibility.mask_model_payload(contract)
     run_root = str((context or {}).get("run_root", "") or "").rstrip("/")
@@ -1387,6 +1439,11 @@ def hardware_prompt(
     if coding_tools:
         tools_note = (
             "`edit_hardware` atomically applies exact SEARCH/REPLACE operations only to the "
+            "approved AgentCfuVerilog.v overlay file; `check_hardware_elaboration` runs an "
+            "isolated host-owned GenAgentCfu + Verilator lint + Yosys synthesis check and is "
+            "evidence only (the final hw_build gate reruns independently)."
+            if hw_lang == "verilog" else
+            "`edit_hardware` atomically applies exact SEARCH/REPLACE operations only to the "
             "approved AgentCfu overlay files; `check_hardware_elaboration` runs an isolated "
             "host-owned GenAgentCfu elaboration and is evidence only (the final hw_build gate "
             "reruns independently)."
@@ -1402,13 +1459,15 @@ def hardware_prompt(
         tool_rounds=tool_rounds,
         agent_tools=agent_tools,
         artifact_paths=artifact_paths,
-        skip=HARDWARE_TARGETS,
+        skip=active_targets,
         failure_ids=failure_ids,
         resolved_failure_ids=resolved_failure_ids,
         tools_note=tools_note,
         shared=workload_digest_block(spec, profile),
     )
-    if agent_tools:
+    if hw_lang == "verilog":
+        design_block = verilog_design_guidance()
+    elif agent_tools:
         design_block = (
             "Design surface: `AgentCfu.scala` is YOUR design file. It holds only "
             "AgentCfuParameter, AgentCfuFunction and the\n"
@@ -1500,7 +1559,7 @@ def hardware_prompt(
             "AgentCfuFiber and the CPU decoder interface unchanged."
         )
     visibility = str(context.get("visibility", "") or "")
-    if visibility == "extended":
+    if visibility == "extended" and hw_lang != "verilog":
         if agent_tools:
             brief += (
                 "\nThis run has the extended visibility tier: the SpinalHDL source tree "
@@ -1566,7 +1625,7 @@ def hardware_prompt(
                else "from the workload, contract, and current scaffold.\n")
         )
     optimization_block = _optimization_block(optimization)
-    targets = "\n".join(f"   - {path}" for path in HARDWARE_TARGETS)
+    targets = "\n".join(f"   - {path}" for path in active_targets)
     if agent_tools:
         target_note = (
             "Exact current contents of the hardware targets are NOT inlined: read them with "
@@ -1574,22 +1633,24 @@ def hardware_prompt(
             "emitting a SEARCH block."
         )
     else:
+        fence_lang = "verilog" if hw_lang == "verilog" else "scala"
         target_blocks = []
-        for path in HARDWARE_TARGETS:
+        for path in active_targets:
             text = context.get("files", {}).get(path, "")
             if text:
-                target_blocks.append(f"### {path}\n```scala\n{text}\n```")
+                target_blocks.append(f"### {path}\n```{fence_lang}\n{text}\n```")
         target_note = (
             "Exact current contents of the hardware targets (base your change on these):\n\n"
             + "\n\n".join(target_blocks)
         )
+    hdl_label = "Verilog-2005" if hw_lang == "verilog" else "SpinalHDL"
     return f"""Task:
 {task}
 
 {brief}
 
 {analysis_ref}
-This is the HARDWARE rung only. Design the SpinalHDL CFU datapath; the
+This is the HARDWARE rung only. Design the {hdl_label} CFU datapath; the
 accelerated software is written in a later step and must not appear here.
 {design_block}
 {ROOFLINE_DECISION_RULE}

@@ -161,9 +161,10 @@ stages:
     write:
       - "agents/generated/runs/**/09_implementation/**"
       - "agents/generated/runs/**/run.yaml"
-      # Only these two files may carry agent hardware design changes.
+      # Only these files may carry agent hardware design changes (SpinalHDL or Verilog mode).
       - "agents/generated/runs/**/workspace/design/AgentCfu.scala"
       - "agents/generated/runs/**/workspace/design/AgentCfuFiber.scala"
+      - "agents/generated/runs/**/workspace/design/AgentCfuVerilog.v"
       # Agent-authored development self-tests only; never the formal conformance oracle.
       - "agents/generated/runs/**/workspace/dev_tests/**"
       # The accelerated software lives in the workload's run workspace copy.
@@ -171,7 +172,7 @@ stages:
       - "agents/generated/runs/**/workspace/*_benchmark/**"
       - "agents/generated/runs/**/workspace/*_project_profile/**"
       - "sw/tests/**"
-    commands: [git_apply_check, git_apply, cfu_check_agent, conformance_syntax]
+    commands: [git_apply_check, git_apply, cfu_check_agent, conformance_syntax, verilator_lint, yosys_lint]
   # Formal conformance consumes the implementation-owned oracle, C source and
   # intrinsics header; it may record metadata but cannot replace any test input.
   conformance:
@@ -185,7 +186,7 @@ stages:
       - "agents/generated/runs/**/10_validation/**"
       - "agents/generated/runs/**/workspace/**"
       - "agents/generated/runs/**/run.yaml"
-    commands: [make_profile, project_test, embench_build, soc_generate_agent, soc_sim]
+    commands: [make_profile, project_test, embench_build, soc_generate_agent, soc_sim, verilator_lint, yosys_lint]
   cost:
     write:
       - "agents/generated/runs/**/11_cost/**"
@@ -265,6 +266,17 @@ commands:
   yosys_cost:
     executable: python3
     argv_prefix: [python3, skills/cfu-designer/scripts/yosys_cost_report.py]
+  verilator_lint:
+    executable: verilator
+    argv_prefix: [verilator, --lint-only]
+    required_tokens: [--lint-only, --top-module]
+    required_substring: "agents/generated/runs/"
+    priority: 15
+  yosys_lint:
+    executable: yosys
+    argv_prefix: [yosys, -q]
+    required_substrings: ["read_verilog", "hierarchy -check -top AgentCfu", "agents/generated/runs/"]
+    priority: 15
   vivado_cost:
     executable: python3
     argv_prefix: [python3, skills/cfu-designer/scripts/vivado_ppa_report.py]

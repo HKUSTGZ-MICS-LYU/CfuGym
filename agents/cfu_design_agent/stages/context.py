@@ -10,7 +10,14 @@ from ..flow import gates, ladder, outcome
 from ..runtime import llm_step, stage_services
 from ..runtime.llm import DEFAULT_MAX_TOOL_CALLS, DEFAULT_MAX_TOOL_CALLS_PER_ROUND, DEFAULT_MAX_TOOL_ROUNDS, DEFAULT_MAX_TOOL_RETRIES, LlmResult
 from ..runtime.policy import PolicyError
-from ..runtime.tools import DEFAULT_CONTEXT_FILES, DESIGN_SOURCE_FILES, DESIGN_WORKSPACE_SUBDIR, RepoToolbox
+from ..runtime.tools import (
+    DEFAULT_CONTEXT_FILES,
+    DESIGN_WORKSPACE_SUBDIR,
+    RepoToolbox,
+    default_context_files,
+    design_source_files,
+    normalize_hw_lang,
+)
 from ..state import CfuDesignState
 
 
@@ -33,8 +40,10 @@ def load_context(state: CfuDesignState) -> CfuDesignState:
     # A context file the selected visibility tier hides is expected, not a policy
     # misconfiguration, so it must not fail the load_context gate.
     withheld: list[str] = []
+    hw_lang = normalize_hw_lang(state.get("hw_lang"))
+    base_context = default_context_files(hw_lang) if hw_lang == "verilog" else DEFAULT_CONTEXT_FILES
     seen: set[str] = set()
-    for path in [*DEFAULT_CONTEXT_FILES, *context_sources]:
+    for path in [*base_context, *context_sources]:
         if path in seen:
             continue
         seen.add(path)
@@ -62,18 +71,21 @@ def load_context(state: CfuDesignState) -> CfuDesignState:
         stage="implementation",
         run_root=artifacts.root_rel,
         apply_patch=state.get("apply_patch", False),
+        hw_lang=hw_lang,
     )
     design_files = design_toolbox.seed_design_workspace()
 
     manifest = {
         "visibility": policy.visibility,
+        "hw_lang": hw_lang,
         "visible_files": sorted(files),
         "withheld_files": withheld,
         "denied_files": denied,
         "design_workspace": {
             "root": f"{artifacts.root_rel}/{DESIGN_WORKSPACE_SUBDIR}",
             "files": design_files,
-            "seeded_from": list(DESIGN_SOURCE_FILES),
+            "seeded_from": list(design_source_files(hw_lang)),
+            "hw_lang": hw_lang,
         },
     }
     artifacts.write_yaml("load_context", "01_context/manifest.yaml", manifest, status="produced")

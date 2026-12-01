@@ -21,7 +21,8 @@ from ...state import CfuDesignState
 def implement_with_tools(state: CfuDesignState, *, client: Any = None) -> CfuDesignState:
     """Let the agent interleave HW/SW/DEV tools before the independent ladder."""
     toolbox = stage_services._toolbox_for_stage(state, "implementation")
-    hardware_targets = frozenset(tools_mod.design_workspace_paths(state.get("run_root", "")).values())
+    hw_lang = tools_mod.normalize_hw_lang(state.get("hw_lang"))
+    hardware_targets = frozenset(tools_mod.design_workspace_paths(state.get("run_root", ""), hw_lang=hw_lang).values())
     software_targets = frozenset(path for path, _ in stage_services._software_targets(state, toolbox))
     if not hardware_targets or not software_targets:
         raise ValueError("Stage 3 requires both hardware overlays and a software kernel target")
@@ -244,27 +245,21 @@ def implement_with_tools(state: CfuDesignState, *, client: Any = None) -> CfuDes
     # Differential mismatches are unattributed: either oracle or design may be wrong.
     scope_line = prompts.repair_scope_note(state)
     stage_user = (
-        f"Task:\n{state['task']}\n\n"
-        + brief
-        + "\n\nHardware targets (edit with `edit_hardware`): "
-        + ", ".join(sorted(hardware_targets))
-        + "\nSoftware targets (edit with `edit_software`): "
-        + ", ".join(sorted(software_targets))
-        + schedule_line
-        + "\n\n" + prompts.GENERALITY_REVIEW
-        + "\nCurrent failure evidence:\n" + feedback
-        + prompts.prior_draft_block(state)
-        + scope_line
-        + (feedback_mod.repair_route_guidance(tool_mode=True) if feedback else "")
-        + conformance_block
-        + template_block
+        f"Task:\n{state['task']}\n\n{brief}"
+        "\n\nHardware targets (edit with `edit_hardware`): " + ", ".join(sorted(hardware_targets))
+        + "\nSoftware targets (edit with `edit_software`): " + ", ".join(sorted(software_targets))
+        + (f"\n\n{prompts.verilog_design_guidance()}" if hw_lang == "verilog" else "")
+        + schedule_line + "\n\n" + prompts.GENERALITY_REVIEW
+        + "\nCurrent failure evidence:\n" + feedback + prompts.prior_draft_block(state)
+        + scope_line + (feedback_mod.repair_route_guidance(tool_mode=True) if feedback else "")
+        + conformance_block + template_block
     )
     try:
         result, raw, calls = llm_step._run_agent_step(
             state, toolbox, stage="implement", label="stage3",
             artifact_stage="implementation",
             tool_calls_relpath="09_implementation/stage3_tool_calls.yaml",
-            system=SYSTEM_PROMPT,
+            system=prompts.system_prompt(state),
             user=stage_user,
             fallback="", client=client, native_tool_loop=True,
             submit_stage=submit, failure_observations=failure_info,
@@ -276,10 +271,11 @@ def implement_with_tools(state: CfuDesignState, *, client: Any = None) -> CfuDes
                             "verifications": (
                                 Verification(
                                     name="build_soc",
-                                    description=("Run the framework's SoC generation "
-                                                 "(Scala compile + SpinalHDL elaboration + Verilog) "
-                                                 "on the current overlay. Evidence only: the hw_build "
-                                                 "rung reruns it and owns the gate."),
+                                    description=(
+                                        "Run the framework's SoC generation on the current overlay "
+                                        "(plus Verilator/Yosys lint in verilog mode). Evidence only: "
+                                        "the hw_build rung reruns it and owns the gate."
+                                    ),
                                     label="SoC generation", final_gate="hw_build",
                                     budget=3, callback=lambda _args: build_soc()),
                                 Verification(

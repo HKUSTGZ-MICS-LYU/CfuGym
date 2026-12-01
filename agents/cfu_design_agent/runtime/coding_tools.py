@@ -112,13 +112,53 @@ def render_check_result(result: dict[str, Any], *, label: str, final_gate: str) 
     )[:8000]
 
 
-def audit_hardware_result(state: dict, toolbox, result: dict, rtl_path: Path) -> dict:
+def run_verilog_lint(
+    state: dict,
+    toolbox,
+    rtl_path: Path,
+    *,
+    stage: str,
+    rung: str,
+    top: str = "AgentCfu",
+) -> list[dict[str, Any]]:
+    """Run host-owned Verilator + Yosys synthesis preflight for `--hw-lang verilog`."""
+    from . import commands, effects
+
+    if str(state.get("hw_lang", "spinal") or "spinal").strip().lower() != "verilog":
+        return []
+    workdir = Path(getattr(toolbox, "workdir", state.get("workdir", "."))).resolve()
+    try:
+        rel_rtl = rtl_path.resolve().relative_to(workdir).as_posix()
+    except ValueError:
+        return [{
+            "returncode": 1,
+            "stderr_tail": f"verilog lint target escapes workdir: {rtl_path}",
+            "command": f"verilog_lint {rtl_path}",
+        }]
+    results: list[dict[str, Any]] = []
+    for command_id, argv in commands.agent_cfu_verilog_lint_commands(rel_rtl, top=top):
+        res = effects.run_command(
+            state, toolbox, argv, stage=stage, rung=rung,
+            command_id=command_id, timeout=300, mutate=False,
+        )
+        results.append(res)
+        if res.get("returncode") not in (0, None):
+            break
+    return results
+
+
+def audit_hardware_result(state: dict, toolbox, result: dict, rtl_path: Path, *,
+                          stage: str = "implementation", rung: str = "hw_check") -> dict:
     """Evidence-only tools share the final hw_build source/RTL gate."""
     from . import stage_services
     if result.get('returncode') != 0:
         return result
     if not rtl_path.is_file() or not rtl_path.stat().st_size:
         return {**result, 'returncode': 1, 'stderr_tail': 'hardware check produced no non-empty RTL'}
+    lint_results = run_verilog_lint(state, toolbox, rtl_path, stage=stage, rung=rung)
+    failed_lint = next((item for item in lint_results if item.get("returncode") not in (0, None)), None)
+    if failed_lint is not None:
+        return failed_lint
     evidence = {}
     problems = stage_services.hardware_integrity_problems(state, toolbox, evidence=evidence, rtl_path=rtl_path)
     return {**result, 'instruction_encoding': evidence,
@@ -140,7 +180,7 @@ def build_soc_check(state: dict, toolbox) -> dict:
                command_id='soc_generate_agent', timeout=3600, mutate=True) for command in argv]
     result = next((r for r in results if r.get('returncode') != 0), results[-1])
     rtl = commands._soc_rtl_path(state)
-    return audit_hardware_result(state, box, result, rtl) if rtl is not None else result
+    return audit_hardware_result(state, box, result, rtl, stage='validation', rung='hw_build') if rtl is not None else result
 
 
 def delivery_failure_gate(function):

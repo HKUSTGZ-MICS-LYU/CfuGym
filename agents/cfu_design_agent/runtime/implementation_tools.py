@@ -169,7 +169,8 @@ class ImplementationToolset:
         run_root = str(self.toolbox.run_root or "").strip("/")
         if not run_root or not run_root.startswith("agents/generated/runs/"):
             raise ValueError("Stage 3 coding requires a run-scoped workspace")
-        design = set(design_workspace_paths(run_root).values())
+        hw_lang = str(getattr(self.toolbox, "hw_lang", "spinal") or "spinal")
+        design = set(design_workspace_paths(run_root, hw_lang=hw_lang).values())
         if not self.hardware_targets.issubset(design):
             raise ValueError("hardware targets must be AgentCfu design overlays")
         prefix = run_root + "/workspace/"

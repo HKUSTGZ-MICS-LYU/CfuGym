@@ -540,6 +540,7 @@ class ReadOnlyToolset:
             normalized,
             self.toolbox.run_root,
             self.toolbox.embench_benchmark,
+            hw_lang=str(getattr(self.toolbox, "hw_lang", "spinal") or "spinal"),
         )
         if (
             redirected

@@ -14,6 +14,7 @@ from ..runtime.observations import FailureObservation
 AgentMode = Literal["dry-run", "autonomous"]
 InputKind = Literal["natural_language", "c_project", "embench"]
 Visibility = Literal["basic", "standard", "extended"]
+HardwareLanguage = Literal["spinal", "verilog"]
 
 
 class CommandResult(TypedDict, total=False):

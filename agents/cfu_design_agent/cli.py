@@ -302,6 +302,14 @@ def build_parser() -> argparse.ArgumentParser:
         "(except denied Vpu/BitNet example CFUs); extended: adds ext/SpinalHDL. "
         "Vpu/BitNet examples stay denied at every tier. Default: extended.",
     )
+    parser.add_argument(
+        "--hw-lang",
+        choices=("spinal", "verilog"),
+        default=os.environ.get("CFU_AGENT_HW_LANG", "spinal"),
+        help="Hardware design language for the AgentCfu overlay: spinal (default, "
+        "AgentCfu.scala/AgentCfuFiber.scala) or verilog (AgentCfuVerilog.v wrapped "
+        "inside the read-only AgentCfuVerilogHost with CfuLsu).",
+    )
     parser.add_argument("--export-graph", default="", help="Directory for Mermaid/ASCII graph visualization.")
     parser.add_argument("--checkpoint", action="store_true", help="Persist LangGraph checkpoints within this run (requires an explicit --run-id to resume later).")
     parser.add_argument("--thread-id", default="", help="Deprecated; when checkpointing the thread is always the run id.")
@@ -458,6 +466,7 @@ def main(argv: list[str] | None = None) -> int:
         "stream_llm": args.stream_llm,
         "max_output_tokens": args.max_output_tokens,
         "visibility": args.visibility,
+        "hw_lang": args.hw_lang,
         "apply_patch": args.apply_patch and not dry_run,
         "run_commands": args.run_commands and not dry_run,
         "mode": "dry-run" if dry_run else "autonomous",
@@ -484,7 +493,7 @@ def main(argv: list[str] | None = None) -> int:
     }
     if args.resume:
         explicit = argv if argv is not None else sys.argv[1:]
-        names = ("cost_backend", "max_yosys_cells", "fpga_part", "target_frequency_mhz", "eda_timeout", "vivado_threads", "validation_mode")
+        names = ("hw_lang", "cost_backend", "max_yosys_cells", "fpga_part", "target_frequency_mhz", "eda_timeout", "vivado_threads", "validation_mode")
         state["resume_eda_options"] = {
             name: getattr(args, name) for name in names
             if any(token == "--" + name.replace("_", "-") or token.startswith("--" + name.replace("_", "-") + "=")
@@ -518,6 +527,8 @@ def main(argv: list[str] | None = None) -> int:
     print(f"status={final_state.get('status')}")
     print(f"termination={final_state.get('termination_reason', '')}")
     print(f"visibility={final_state.get('visibility', '')}")
+    if str(final_state.get("hw_lang") or "spinal").strip().lower() != "spinal":
+        print(f"hw_lang={final_state.get('hw_lang')}")
     if final_state.get("stopped_at"):
         print(f"stopped_at={final_state['stopped_at']}")
     print(f"report={final_state.get('final_report_path')}")

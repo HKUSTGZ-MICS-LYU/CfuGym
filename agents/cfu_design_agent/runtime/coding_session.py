@@ -65,7 +65,10 @@ class CodingSession:
             # Already the run overlay: `{{run-dir}}/...` expands to exactly this.
             return normalized
         redirected = redirect_target(
-            normalized, run_root, str(getattr(self.toolbox, "embench_benchmark", "") or "")
+            normalized,
+            run_root,
+            str(getattr(self.toolbox, "embench_benchmark", "") or ""),
+            hw_lang=str(getattr(self.toolbox, "hw_lang", "spinal") or "spinal"),
         )
         return redirected if redirected in self.allowed_targets else None
 

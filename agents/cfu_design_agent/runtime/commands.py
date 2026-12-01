@@ -14,6 +14,63 @@ from ..runtime.tools import DESIGN_WORKSPACE_SUBDIR, RepoToolbox, SOC_WORKSPACE_
 from ..state import CfuDesignState
 
 
+def _hw_lang(state: CfuDesignState) -> str:
+    return tools.normalize_hw_lang(state.get("hw_lang"))
+
+
+def agent_cfu_verilog_overlay_path(state: CfuDesignState) -> str:
+    """Repo-relative workspace path of AgentCfuVerilog.v in verilog mode, else ""."""
+    run_root = str(state.get("run_root", "") or "").strip("/")
+    if not run_root or _hw_lang(state) != "verilog":
+        return ""
+    return tools.design_workspace_rel(run_root, "AgentCfuVerilog.v")
+
+
+def agent_cfu_verilog_lint_commands(rtl_path: str, *, top: str = "AgentCfu") -> list[tuple[str, list[str]]]:
+    """Host-owned Verilator lint + Yosys hierarchy/proc synthesis preflight for Verilog mode.
+
+    Uses separate `-p` flags for Yosys so argv stays completely free of shell
+    metacharacters (`;`), satisfying `policy._check_command_paths`.
+    """
+    return [
+        (
+            "verilator_lint",
+            [
+                "verilator",
+                "--lint-only",
+                "-sv",
+                "-Wall",
+                "-Wno-DECLFILENAME",
+                "-Wno-UNUSEDSIGNAL",
+                "-Wno-UNUSEDPARAM",
+                "-Wno-VARHIDDEN",
+                "-Wno-PINCONNECTEMPTY",
+                "-Wno-SYNCASYNCNET",
+                "--top-module",
+                top,
+                rtl_path,
+            ],
+        ),
+        (
+            "yosys_lint",
+            [
+                "yosys",
+                "-q",
+                "-p",
+                f"read_verilog -sv {rtl_path}",
+                "-p",
+                f"hierarchy -check -top {top}",
+                "-p",
+                "proc",
+                "-p",
+                "opt_clean",
+                "-p",
+                "check -assert",
+            ],
+        ),
+    ]
+
+
 def _missing_design_files(state: CfuDesignState) -> list[str]:
     """Overlay hardware files that are absent or empty (agent-CFU runs only)."""
     run_root = state.get("run_root", "")
@@ -21,7 +78,7 @@ def _missing_design_files(state: CfuDesignState) -> list[str]:
         return []
     workdir = Path(state.get("workdir", ".")).resolve()
     missing: list[str] = []
-    for overlay in tools.design_workspace_paths(run_root).values():
+    for overlay in tools.design_workspace_paths(run_root, hw_lang=_hw_lang(state)).values():
         path = workdir / overlay
         if not path.is_file() or not path.read_text(errors="replace").strip():
             missing.append(overlay)
@@ -279,22 +336,30 @@ def _software_elf(state: CfuDesignState) -> str:
 def agent_cfu_overlay_commands(state: CfuDesignState, spec: dict) -> list[list[str]]:
     """Build the SoC generation command that overlays the run workspace design.
 
-    The tracked AgentCfu*.scala scaffolds are excluded and the workspace copies
-    are compiled in their place, so an agent-designed CFU reaches the generated
-    hardware without any repo file changing.
+    In `spinal` mode, tracked AgentCfu*.scala scaffolds are excluded and the
+    workspace copies are compiled in their place. In `verilog` mode, no Scala
+    overlay is compiled; `--agent-cfu-verilog <overlay>` feeds AgentCfuVerilog.v
+    directly into the pre-compiled AgentCfuVerilogHost.
     """
     if not gates.is_agent_cfu_run(state):
         return []
+    run_root = str(state.get("run_root", "") or "").strip("/")
+    if not run_root:
+        return []
     settings = agent_cfu_overlay_settings(state)
-    if not settings:
+    verilog_path = agent_cfu_verilog_overlay_path(state)
+    if not settings and not verilog_path:
         return []
     # MiCoSocGen writes MiCoSoc.v/soc.h into the process working directory, so
     # the forked run is pointed at the run workspace to keep the repo clean.
     set_out_dir = (
         "set run / baseDirectory := (Compile/baseDirectory).value / "
-        f'"{state.get("run_root", "")}/{SOC_WORKSPACE_SUBDIR}"'
+        f'"{run_root}/{SOC_WORKSPACE_SUBDIR}"'
     )
-    flags = agent_cfu_gen_flags(spec, state.get("target_frequency_mhz"))
+    # AgentCfuVerilogHost resolves repo-relative paths even when MiCoSocGen runs
+    # with `run / baseDirectory` under `workspace/soc`, keeping argv free of `..`.
+    verilog_flag = ["--agent-cfu-verilog", verilog_path] if verilog_path else []
+    flags = [*agent_cfu_gen_flags(spec, state.get("target_frequency_mhz")), *verilog_flag]
     # sbt takes each command as one argv element, so the subcommand and its
     # flags are joined into a single element.
     run_main = " ".join(["runMain vexiiriscv.soc.mico.MiCoSocGen", *flags])
@@ -305,6 +370,8 @@ def agent_cfu_overlay_settings(state: CfuDesignState) -> list[str]:
     """sbt settings that compile the run workspace CFU over the tracked scaffold."""
     run_root = state.get("run_root", "")
     if not run_root or not gates.is_agent_cfu_run(state):
+        return []
+    if _hw_lang(state) == "verilog":
         return []
     design_dir = f"{run_root}/{DESIGN_WORKSPACE_SUBDIR}"
     # Add the workspace design dir and drop the tracked scaffolds from the
@@ -333,10 +400,12 @@ def agent_cfu_check_commands(state: CfuDesignState, check_index: int = 0) -> lis
     if not run_root or not gates.is_agent_cfu_run(state):
         return []
     settings = agent_cfu_overlay_settings(state)
-    if not settings:
+    verilog_path = agent_cfu_verilog_overlay_path(state)
+    if not settings and not verilog_path:
         return []
     out_dir = _agent_cfu_check_out_dir(state, check_index)
-    flags = agent_cfu_datapath_flags(state.get("isa_spec", {}) or {})
+    verilog_flag = ["--agent-cfu-verilog", verilog_path] if verilog_path else []
+    flags = [*agent_cfu_datapath_flags(state.get("isa_spec", {}) or {}), *verilog_flag]
     run_main = " ".join(
         ["runMain vexiiriscv.soc.mico.GenAgentCfu", "--out-dir", out_dir, *flags]
     )
@@ -362,11 +431,13 @@ def agent_cfu_cost_commands(state: CfuDesignState, *, out_dir: str = "") -> list
     if not run_root or not gates.is_agent_cfu_run(state):
         return []
     settings = agent_cfu_overlay_settings(state)
-    if not settings:
+    verilog_path = agent_cfu_verilog_overlay_path(state)
+    if not settings and not verilog_path:
         return []
     isa_spec = state.get("isa_spec", {}) or {}
     out_dir = out_dir or f"{run_root}/11_cost/cfu_rtl"
-    flags = agent_cfu_datapath_flags(isa_spec)
+    verilog_flag = ["--agent-cfu-verilog", verilog_path] if verilog_path else []
+    flags = [*agent_cfu_datapath_flags(isa_spec), *verilog_flag]
     run_main = " ".join(
         ["runMain vexiiriscv.soc.mico.GenAgentCfu", "--out-dir", out_dir, *flags]
     )
@@ -385,20 +456,14 @@ def agent_cfu_sim_commands(
     run_root = state.get("run_root", "")
     if not run_root:
         return []
-    design_dir = f"{run_root}/{DESIGN_WORKSPACE_SUBDIR}"
-    add_overlay = (
-        "set Compile/unmanagedSourceDirectories += "
-        f'(Compile/baseDirectory).value / "{design_dir}"'
-    )
-    swap_sources = (
-        "set Compile/unmanagedSources := "
-        "AgentCfuSourceFilter.sources((Compile/unmanagedSourceDirectories).value)"
-    )
-    flags = agent_cfu_gen_flags(spec, state.get("target_frequency_mhz"))
+    settings = agent_cfu_overlay_settings(state)
+    verilog_path = agent_cfu_verilog_overlay_path(state)
+    verilog_flag = ["--agent-cfu-verilog", verilog_path] if verilog_path else []
+    flags = [*agent_cfu_gen_flags(spec, state.get("target_frequency_mhz")), *verilog_flag]
     run_main = " ".join(
         ["runMain vexiiriscv.soc.mico.MiCoSocSim", "--load-elf", elf, *flags]
     )
-    return [["sbt", add_overlay, swap_sources, run_main]]
+    return [["sbt", *settings, run_main]]
 
 
 def agent_cfu_datapath_flags(spec: dict) -> list[str]:

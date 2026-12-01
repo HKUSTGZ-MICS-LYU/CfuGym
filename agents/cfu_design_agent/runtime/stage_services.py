@@ -125,6 +125,7 @@ def _toolbox_for_stage(state: CfuDesignState, stage: str) -> RepoToolbox:
             (state.get("benchmark_project") or {}).get("kind") == "embench_benchmark"
             or (state.get("workload_spec") or {}).get("source_kind") == "embench"
         ),
+        hw_lang=str(state.get("hw_lang", "spinal") or "spinal"),
     )
 
 
@@ -141,18 +142,33 @@ def hardware_integrity_problems(state: CfuDesignState, toolbox: RepoToolbox, *,
     from . import hardware_integrity, instruction_encoding, tools
     from ..stages.implement import intrinsics
 
+    hw_lang = tools.normalize_hw_lang(state.get("hw_lang"))
     sources = {}
-    for path in tools.design_workspace_paths(state.get("run_root", "")).values():
+    for path in tools.design_workspace_paths(state.get("run_root", ""), hw_lang=hw_lang).values():
         try:
             sources[path] = toolbox.read_text(path, limit=2_000_000)
         except (OSError, policy_mod.PolicyError) as exc:
             return [f"hardware integrity cannot read {path}: {exc}"]
     spec = state.get("isa_spec") or {}
-    problems = hardware_integrity.validate_sources(sources, spec)
     encoding = {"version": instruction_encoding.VERSION, "candidate_hash": intrinsics._hardware_candidate_hash(state, toolbox),
                 "isa_hash": instruction_encoding.digest(spec),
-                "config": instruction_encoding.configuration(spec)}
+                "config": instruction_encoding.configuration(spec),
+                "hw_lang": hw_lang}
     encoding["config_hash"] = instruction_encoding.digest(encoding["config"])
+    if hw_lang == "verilog":
+        note = (
+            "verilog mode: static Scala/RTL encoding and fixed-result lint skipped; "
+            "validated by Verilator/Yosys lint, conformance, and simulation"
+        )
+        encoding["source"] = {"checked": False, "unchecked": [note], "problems": []}
+        if rtl_path is not None:
+            encoding["rtl"] = {"checked": False, "unchecked": [note], "problems": []}
+        encoding["checked"] = False
+        encoding["proof_scope"] = "verilog mode: Verilator/Yosys syntax/synthesis only; functional checks in conformance/sim"
+        if evidence is not None:
+            evidence.update(encoding)
+        return []
+    problems = hardware_integrity.validate_sources(sources, spec)
     if state.get("isa_contract", True) and spec.get("commands"):
         encoding["source"] = instruction_encoding.validate_sources(sources, spec)
         problems.extend(encoding["source"]["problems"])

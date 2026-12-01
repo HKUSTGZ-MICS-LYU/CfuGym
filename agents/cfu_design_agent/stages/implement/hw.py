@@ -29,8 +29,9 @@ def _hardware_context(state: CfuDesignState, toolbox: RepoToolbox) -> dict:
     context = dict(state.get("context", {}) or {})
     files = dict(context.get("files", {}) or {})
     run_root = state.get("run_root", "")
-    overlays = tools.design_workspace_paths(run_root) if run_root else {}
-    for tracked in DESIGN_SOURCE_FILES:
+    hw_lang = tools.normalize_hw_lang(state.get("hw_lang"))
+    overlays = tools.design_workspace_paths(run_root, hw_lang=hw_lang) if run_root else {}
+    for tracked in tools.design_source_files(hw_lang):
         overlay = overlays.get(tracked)
         if not overlay:
             continue
@@ -77,7 +78,8 @@ def implement_hw(state: CfuDesignState) -> CfuDesignState:
         ledger = feedback_mod.attempt_ledger_block(feedback_mod.current_attempts(state, "hw_attempts"))
         if ledger:
             feedback = f"{feedback}\n\n{ledger}"
-    system = SYSTEM_PROMPT
+    hw_lang = tools.normalize_hw_lang(state.get("hw_lang"))
+    system = prompts.system_prompt(state)
     client = llm_step._llm(state)
     tools_enabled = llm_step._tools_enabled(state, client)
     failures = observations.failure_index(state)
@@ -93,7 +95,7 @@ def implement_hw(state: CfuDesignState) -> CfuDesignState:
         and state.get("apply_patch", False)
         and state.get("run_commands", False)
     )
-    hardware_targets = frozenset(tools.design_workspace_paths(state.get("run_root", "")).values())
+    hardware_targets = frozenset(tools.design_workspace_paths(state.get("run_root", ""), hw_lang=hw_lang).values())
     coding_session: dict[str, HardwareCodingToolset] = {}
     coding_factory = None
     toolset_kwargs: dict[str, Any] | None = None
@@ -156,7 +158,7 @@ def implement_hw(state: CfuDesignState) -> CfuDesignState:
         artifact_paths=_hardware_evidence_paths(state),
         state=state,
     )
-    fallback = fallbacks.deterministic_hardware_plan(state["task"], state.get("design_contract", ""))
+    fallback = fallbacks.deterministic_hardware_plan(state["task"], state.get("design_contract", ""), hw_lang=hw_lang)
     result, raw_output, tool_calls = llm_step._run_agent_step(
         state,
         toolbox,
@@ -278,6 +280,9 @@ def implement_hw(state: CfuDesignState) -> CfuDesignState:
             "errors": apply_result["errors"],
         }}),
         "iteration_history": state_mod.append_history(
-            state, "Completed the hardware rung (AgentCfu.scala/AgentCfuFiber.scala)."
+            state,
+            "Completed the hardware rung (AgentCfuVerilog.v)."
+            if hw_lang == "verilog"
+            else "Completed the hardware rung (AgentCfu.scala/AgentCfuFiber.scala).",
         ),
     }
