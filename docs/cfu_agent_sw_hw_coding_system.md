@@ -23,7 +23,43 @@ failed elaboration.
 Internal compile/elaboration checks use host-generated commands, isolated outputs,
 and separate budgets. They produce logs and `FailureObservation` evidence but
 cannot write graph Gates. `hw_build` and `sw_build` always validate independently;
-conformance, simulation and Yosys remain graph-only.
+workload simulation and Yosys remain graph-only.
+
+Conformance has two modes. The default `dev` mode lets the agent write free-form C
+tests under `workspace/dev_tests/` and run one with a budgeted `run_conformance`
+(`make` + `MiCoSoCSim`); the host owns the entry point, the harness data, the
+comparison and a per-run nonce in the verdict, so a test is evidence and never a
+Gate, and `hw_conformance` stays off the happy path. The legacy `gate` mode is
+unchanged: Implement delivers the YAML oracle with `write_conformance`, the host
+renders the fixed C source and its data, the accepted record binds ISA, oracle,
+source and generator hashes, and Verify builds/simulates it before the software
+build; optional `check_conformance_syntax` is compiler syntax-only. In both modes
+Verify makes no model calls, a malformed/stale test returns to conformance-only
+Implement scope using the answer-repair budget, and the tool and no-tool paths roll
+back HW/SW/header/oracle (or dev-test) inputs when a combined delivery fails.
+
+## First-phase Host guards and failure reports
+
+The system prompt requires exact frozen valid-domain semantics, prohibits folded
+benchmark answers/decorative reads, and explains analysis/contract rewinds.
+Algorithm constants, exact tables and declared fixed-shape specialization remain
+legal. Integrity v2 distinguishes actual conditional Boolean results and genuine
+memory-output/status-zero completion from fixed computational replies; it is a
+bounded structure check, not algorithmic proof.
+
+Native submission, isolated hardware checks and graph builds share encoding checks.
+Scala declarations/effective configuration, generated RTL decoder pairs and compiled
+custom0 words are crosschecked, with unsupported forms explicitly unchecked.
+Host-owned Embench CSR status diagnostics reject unsupported/error execution outside
+cycle timing without changing the original verifier body. These checks are not the
+deferred multi-case semantic validation redesign.
+
+Rejected native deliveries roll back source/header/oracle before becoming typed
+failed gates under the existing retry budget. Unexpected exceptions still propagate,
+but the CLI saves a partial report with recovered state, original type and known
+request usage. Reference/profile failure stops before model analysis/contract work.
+Performance reports bind current measurements to candidate inputs and compiled products,
+retain historical snapshots separately, and leave unknown usage/performance unknown.
 
 ## Safe inspection run
 
@@ -50,9 +86,10 @@ conda run -n mico_env python3 agents/run_cfu_agent.py \
 
 ## Real bounded run
 
-Use a unique run ID and explicit effect flags. `--no-dry-run` now behaves as its
-CLI help states and implies patch application plus command execution; spelling out
-`--apply-patch --run-commands` as below is still recommended for an auditable command.
+Use a unique run ID. Patch application and allowlisted command execution are
+**enabled by default**; `--apply-patch`, `--run-commands` and `--no-dry-run` are
+accepted no-ops kept for older commands. Restrict a run with `--dry-run` (fully
+read-only) or the per-effect opt-outs `--no-apply-patch` / `--no-run-commands`.
 
 ```bash
 conda run -n mico_env python3 agents/run_cfu_agent.py \
@@ -63,7 +100,6 @@ conda run -n mico_env python3 agents/run_cfu_agent.py \
   --kernel-function <FUNCTION> \
   --build-cmd '<ALLOWLISTED_BUILD_COMMAND>' \
   --run-cmd '<ALLOWLISTED_RUN_COMMAND>' \
-  --apply-patch --run-commands --no-dry-run \
   --agent-tools --max-tool-rounds 6 --max-tool-calls 24 \
   --max-iters 3 --run-id sw-hw-pilot-001
 ```

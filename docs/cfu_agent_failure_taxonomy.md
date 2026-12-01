@@ -16,9 +16,10 @@ category decides whether a design repair can possibly help:
 | `fail_symbol` | MiCoSocSim reported the CPU reached the fail symbol | yes | implement_hw / implement_sw |
 | `case_mismatch` | conformance verdict present with failed cases | yes | implement_hw |
 | `assertion` | `FAILURE <msg>` / `HDL assertion failure` in the log | yes (names the contract) | implement_hw |
-| `timeout` | command timed out | yes (likely design hang) | implement_hw |
+| `timeout` | command timed out | yes (possible design hang) | implement |
+| `liveness_timeout` | CPU has not committed for too long / commit-progress watchdog | yes (long operation or deadlock; inspect latency and test size) | implement |
 | `compile` / `elaboration` / `synthesis` | toolchain diagnostics | yes | implement_hw / implement_sw |
-| `sim_harness_crash` | JVM exception whose frames are in `vexiiriscv.test.*` / `spinal.sim.*`, no assertion message | **no** | stop, no repair budget spent |
+| `sim_harness_crash` | JVM exception whose frames are in `vexiiriscv.test.*` / `spinal.sim.*`, no assertion or commit-watchdog message | **no** | stop, no repair budget spent |
 | `environment` / `policy` | launcher/policy failures | no | stop or config fix |
 
 `HARNESS_FAILURE_CATEGORIES` and `failure_is_design_actionable()` in
@@ -31,13 +32,48 @@ returns `None` for them, which stops the ladder with
 (`TraversableLike.scala`, `ArrayOps.scala`, ...) and never emits partial-token
 matches such as `scala.c` from `scala.collection`.
 
+### Host preconditions, execution guards and report provenance
+
+An executed failed `profile` gate is `profile_precondition` /
+`precondition_failure`: it goes directly to review, without model analysis/contract
+calls or design-repair budget. Missing positive reference benchmark cycles and
+explicit baseline verify failures are precondition failures too; planning/skips
+remain advisory.
+
+`instruction_encoding` reports compiled custom0 tuple or stale product/contract
+binding failures. Hardware preflight uses `hardware_integrity`, with encoding
+coverage explicitly checked/mismatch/unchecked. `cfu_execution_error` rejects
+nonzero sticky CSR `0x801` status even when scalar result zero matches the oracle;
+`cfu_status_missing` is a missing Host diagnostic, not a design repair target.
+None of these bounded guards establishes full algorithmic equivalence.
+
+`StageDeliveryFailure` preserves delivery_missing/delivery_rejected reason,
+transaction audit and rollback. Unified implementation converts it to failed gates
+through the existing budget; unknown exceptions preserve original type and traceback,
+with CLI partial reports from native saved state or the last node-entry snapshot.
+
+Reports distinguish `current_performance` from `last_observed_valid_performance`.
+Only a passed measurement bound to current source/configuration fingerprint,
+candidate/ISA hashes, repair epoch and known ELF/ASM/RTL hashes may certify current
+performance. Archived observations retain their own version/snapshot hash, not a
+final-candidate claim. Cost collection recovers request-ID usage from audit events;
+unknown failed-request usage remains missing with known lower bounds, not zero.
+Classification uses the terminal typed failure: historical HDL errors do not turn
+a later probe bookkeeping crash into design failure, and commit-watchdog liveness
+is not automatically treated as an infrastructure timeout.
+
 ## 2. Failure ID freshness
 
-`failure_index()` marks each observation `current` or `resolved` (a later
-success of the same rung resolves it). Repair prompts list only current IDs as
-"valid IDs"; resolved IDs are shown as context with an explicit
-"do NOT re-apply a fix" note, `inspect_failure` prints the status, and
-`submit_repair_diagnosis` rejects resolved IDs.
+`failure_index()` marks each observation `current`, `resolved` (a later
+success of the same rung resolves it), `stale` (an upstream rewind), or
+`superseded` (an accepted implementation candidate started a newer evidence
+epoch). Repair prompts list only current IDs as "valid IDs"; resolved, stale and
+superseded IDs are shown as context with an explicit "do NOT re-apply a fix"
+note, `inspect_failure` prints the status, and `submit_repair_diagnosis` rejects
+non-current IDs. The epoch boundary matters: a rejected delivery or an earlier
+draft's gap must not remain a live repair target after a new candidate has been
+accepted, and an unrun check belongs under `unverified`, not under
+`unimplemented`.
 
 Case study: in the reference run the compile failure `fail_hw_build_91b6...`
 was fixed by repair attempt 2, but it stayed in the "valid IDs" of attempts
@@ -144,3 +180,116 @@ Post-fix validation (same matrix):
 
 The (b) result also settles the original run's verdict: its design was
 correct — the conformance test passes 12/12 once the platform bug is fixed.
+
+## 6. Blind verification contract: a passing conformance rung that proves nothing
+
+Run `20261003-090854-136683-d98e5be9` (embench `md5sum`) failed at `sim` after
+four design repairs. `hw_conformance` reported `PASS commands=4/4 cases=9` on
+every round while the accelerated build computed `1785464593` / `97127136`
+instead of the reference `871789492`. None of the nine cases could fail:
+
+- `md5_config_reset`: `verify: "a == a"` — an operand compared with itself.
+- `md5_load_vector`: `verify: "(a | b) == 0u"` with the single case
+  `args: [0, 0]` — an expression built only from its own arguments, evaluated
+  only at the zero boundary.
+- `md5_compress_block`: `verify: "probe_marker == 1u"` where the same `setup`
+  wrote `probe_marker = 1u` — the oracle decided its own outcome.
+- `md5_read_state_word`: a `reference` that returned the standard IV table,
+  checked after a plain `config_reset` — the compression result was never
+  observed.
+
+Two independent defects survived all four repairs: the kernel configured the CFU
+with `new_len / 64` while compressing `ceil(new_len / 64)` blocks (the
+truncating formula came from the ISA contract itself, `08_isa/cfu_isa.yaml`),
+and the fourth repair replaced a correct dynamic rotate with a fixed-shift mux
+that omitted MD5 shift constants 4 and 6. Adding those two cases and using ceil
+division passes (`EMBENCH_VERIFY_PASS result=871789492`, 4.19x); either defect
+alone fails.
+
+Harness conclusions (2026-10-03):
+
+- The implement stage has no simulation capability, so its only functional
+  signal is the oracle it authors itself. A self-fulfilling oracle turns the
+  whole ladder into a rubber stamp until `sim`, four rungs later.
+- Freezing the oracle after its first delivery removed the only path the model
+  had to strengthen a blind contract: `write_conformance` answered
+  "conformance delivery is frozen; oracle edits are not allowed". The oracle is
+  now editable in every round (a repair must still submit its structured
+  diagnosis before the first oracle edit), and `conformance.validate_oracle`
+  rejects the four lazy shapes above plus an all-zero case set.
+- Every command's complete stdout/stderr is persisted under its stage's
+  `logs/` directory and is enumerable by the agent, so a wrong result can be
+  compared against the last passing run instead of guessed from a bounded tail.
+
+## 7. False negative: a wrong oracle reference failing correct hardware
+
+Run `20261005-073745-638229-d33e4b45` (embench `md5sum`, `gpt-5.6-terra`) finished
+`complete` with `5.07x` and used **4/4** design repairs. Three of the four were
+`hw_conformance` rounds, and the last one was not a hardware defect at all.
+
+The oracle's scalar reference hand-transcribed `md5.c`'s K table and dropped one
+entry: `static const uint32_t k[64] = { … }` held 63 initializers, so every later
+constant shifted and the expected digest was wrong. C says nothing about that —
+`gcc`/`clang -Wall -Wextra -Wmissing-field-initializers` emit no diagnostic for a
+partially initialised array — and the harness preflight is `-fsyntax-only`, so the
+oracle validated clean for three consecutive rounds:
+
+| round | oracle `k[]` entries | DUT `got` | oracle `ref` |
+| --- | --- | --- | --- |
+| 15:48 fail | 63 | 0xe8ea5432 | 0xecfe3828 |
+| 15:52 fail | 63 | 0xf6c5d553 | 0xecfe3828 |
+| 15:55 fail | 63 | **0xd98c1dd4** | 0xecfe3828 |
+| 15:59 pass | 64 | — | — |
+
+`0xd98c1dd4` / `0x04b2008f` are the canonical MD5("") h0/h1, so the third failure
+was a **false negative**: the disabled DUT was already correct while the oracle
+said otherwise. The agent diagnosed exactly that (`root_cause: … the failing
+test's scalar reference has an erroneous MD5 K table`), but the framework fought
+it in three ways.
+
+- `verify/conformance.py` set `oracle_failure` only for delivery/parse/build
+  problems, so a completed differential mismatch was unconditionally
+  `repair_kind="design"` / `repair_scope="design"`. `implement` then **required** a
+  hardware edit ("the current failures are hardware-side but no hardware target
+  was edited") and the round made a semantically neutral refactor of correct RTL
+  to satisfy the gate.
+- `submit_repair_diagnosis` rejected the correct diagnosis twice. The model cited
+  the rung name `hw_conformance` (not the minted id), then an empty list; both
+  rejections appended "these are already resolved and must not be re-fixed:
+  `fail_hw_build_93b956145a91`" — a stale failure the model had never cited. It
+  spent rounds 6-10 of 17 grepping the run directory for the real id.
+- `ConformanceDelivery.write` refused any revision while the diagnosis was
+  pending, so the *already correct* oracle written in round 7 was rejected on
+  ordering alone and had to be written again in round 11.
+
+Harness conclusions (2026-10-05):
+
+- A differential mismatch attributes nothing. `oracle_failure` and
+  `oracle_unattributed` are now distinct: a completed mismatch enters
+  `repair_scope: conformance`, may repair either side, and forces no hardware
+  edit; an oracle-only delivery refunds the design slot and charges the
+  answer-repair pool instead (bounded by `--max-answer-repairs`). A watchdog/hang
+  with no verdict stays design-scope.
+- The diagnosis gate is a *submission* gate, not a write gate: the oracle may be
+  staged first and the diagnosis filed after, so tool ordering cannot cost a
+  round. `submit_repair_diagnosis` accepts the failing rung name, lists the
+  current ids, and only calls out ids the model actually cited.
+- A model-authored reference is unvalidated ground truth, so the rung must not
+  read a mismatch as a hardware verdict. The data half is removed from the model
+  entirely: `conformance_data` generates the boundary sweep and the random
+  vectors from a fixed seed and owns the byte block the DUT reads, so the rung can
+  no longer be passed by a degenerate input set (`20261005-073745` declared one
+  zero-length message and never transferred a source byte).
+- The reference *semantics* were still the model's C, so the harness now offers the
+  workload's own pristine scalar implementation instead: `conformance_scalar_sources`
+  puts `workspace/embench_<bench>/reference/{src,support}` (plus the benchmark's
+  `-D` set) on the include path of both the syntax preflight and the target build.
+  `#include "beebsc.c"` + `#include "md5.c"` and `ref_md5()` reads the harness data
+  the DUT read; `--gc-sections` drops `benchmark_body`, so the build stays a single
+  translation unit with one `main`. The oracle is told to read the file, re-init the
+  Beebs bump heap per helper (`free_beebs` never reclaims) and never include
+  `support/main.c`. It is offered rather than required: a config/reset/ack command
+  has no workload counterpart.
+- Case data keeps its own ceiling: `conformance_data.CASE_BYTE_BUDGET` (2048 bytes
+  per command) keeps the full-block case first, so a `buffer: 1024` oracle cannot
+  turn the rung into a mini-benchmark.

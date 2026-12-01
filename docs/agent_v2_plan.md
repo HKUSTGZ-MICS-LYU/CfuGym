@@ -204,7 +204,8 @@ These are **development evidence only** and do not replace the existing framewor
 Reuse the current validation ladder:
 
 - `hw_build`
-- `hw_conformance`
+- `hw_conformance` (a required rung in `gate` mode; in the default `dev` mode the
+  development tests above are evidence only and the `sim` rung owns correctness)
 - `sw_build`
 - workload simulation
 - independent workload correctness oracle
