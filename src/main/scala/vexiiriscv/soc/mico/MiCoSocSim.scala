@@ -23,6 +23,10 @@ object MiCoSocSim extends App{
   var withRvlsCheck = false
   var elfFile: File = null
   val sim = SimConfig
+  // Avoid Verilator randReset(2) leaving socCtrl_system_reset=0 on the first
+  // clock edge (time=10000) before BufferCC_4 latches asyncReset, which can
+  // trigger spurious pre-reset Stream valid persistence failures in VexiiRiscv.
+  sim.addSimulatorFlag("--x-initial 0")
   var speedPrinterPeriod = Option.empty[Double]
   sim.withTimeSpec(1 ns, 1 ps)
   val p = new MiCoSocParam()

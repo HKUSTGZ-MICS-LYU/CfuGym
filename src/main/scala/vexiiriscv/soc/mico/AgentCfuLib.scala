@@ -19,6 +19,9 @@
 // keep compiling against this repository copy.
 package vexiiriscv.soc.mico
 
+import java.io.File
+import java.nio.charset.StandardCharsets
+import java.nio.file.Files
 import scala.collection.mutable
 import spinal.core._
 import spinal.lib._
@@ -985,5 +988,230 @@ abstract class AgentCfuBase(
       buildInstructionDispatch()
     }
     super.prePop()
+  }
+}
+
+/**
+  * Read-only BlackBox wrapper that inlines an agent-authored Verilog-2005 CFU
+  * (`AgentCfuVerilog.v`) into the SpinalHDL-generated RTL stream.
+  *
+  * Every port has strictly positive width (>= 1 bit) so SpinalHDL never prunes
+  * a port during Verilog elaboration regardless of `vlen`, `regDepth`, or
+  * `withTilelink` configuration.
+  */
+class AgentCfuVerilogBlackBox(
+    cfuParam: CfuBusParameter,
+    p: AgentCfuParameter,
+    verilogSource: String
+) extends BlackBox {
+  setBlackBoxName("AgentCfuVerilog")
+
+  val stateIndexW = log2Up(cfuParam.CFU_STATE_INDEX_NUM) max 1
+  val cfuIdW = cfuParam.CFU_CFU_ID_W max 1
+
+  addGenerics(
+    "CPU_XLEN"       -> cfuParam.CFU_INPUT_DATA_W,
+    "BUS_XLEN"       -> p.xlen,
+    "VLEN"           -> p.vlen,
+    "REG_DEPTH"      -> p.regDepth,
+    "SCALAR_DEPTH"   -> p.scalarRegDepth,
+    "ADDR_WIDTH"     -> p.addressWidth,
+    "BEAT_COUNT"     -> p.beatCount,
+    "BEAT_INDEX_W"   -> p.beatIndexWidth,
+    "REG_INDEX_W"    -> p.regIndexWidth,
+    "SCALAR_INDEX_W" -> p.scalarIndexWidth,
+    "WITH_MEM"       -> (if (p.withTilelink) 1 else 0),
+    "WITH_LOAD"      -> (if (p.withTilelink && p.withLoad) 1 else 0),
+    "WITH_STORE"     -> (if (p.withTilelink && p.withStore) 1 else 0)
+  )
+
+  val io = new Bundle {
+    val clk = in Bool()
+    val reset = in Bool()
+
+    val cmd_valid = in Bool()
+    val cmd_ready = out Bool()
+    val cmd_function_id = in UInt(3 bits)
+    val cmd_funct7 = in UInt(7 bits)
+    val cmd_raw_insn = in Bits(32 bits)
+    val cmd_inputs_0 = in Bits(cfuParam.CFU_INPUT_DATA_W bits)
+    val cmd_inputs_1 = in Bits(cfuParam.CFU_INPUT_DATA_W bits)
+    val cmd_state_index = in UInt(stateIndexW bits)
+    val cmd_cfu_index = in UInt(cfuIdW bits)
+
+    val rsp_valid = out Bool()
+    val rsp_ready = in Bool()
+    val rsp_outputs_0 = out Bits(cfuParam.CFU_OUTPUT_DATA_W bits)
+    val rsp_status = out Bits(3 bits)
+
+    val lsu_cmd_load = out Bool()
+    val lsu_cmd_store = out Bool()
+    val lsu_cmd_addr = out UInt(p.addressWidth bits)
+    val lsu_cmd_last_beat = out UInt(p.beatIndexWidth bits)
+    val lsu_cmd_ready = in Bool()
+
+    val lsu_load_valid = in Bool()
+    val lsu_load_last = in Bool()
+    val lsu_load_index = in UInt(p.beatIndexWidth bits)
+    val lsu_load_data = in Bits(p.xlen bits)
+
+    val lsu_store_index = in UInt(p.beatIndexWidth bits)
+    val lsu_store_data = out Bits(p.xlen bits)
+    val lsu_done = in Bool()
+    val lsu_error = in Bool()
+    val lsu_busy = in Bool()
+  }
+
+  noIoPrefix()
+  mapCurrentClockDomain(clock = io.clk, reset = io.reset)
+  setInlineVerilog(verilogSource)
+}
+
+object AgentCfuVerilogHost {
+  private val moduleDeclRe = """(?s)\bmodule\s+AgentCfuVerilog\b""".r
+  private val forbiddenConstructs: Seq[(scala.util.matching.Regex, String)] = Seq(
+    ("""(?m)^\s*`include\b""".r, "`include directives are not allowed in AgentCfuVerilog.v"),
+    ("""\$readmem[bh]\b""".r, "$readmemh/$readmemb is not allowed in AgentCfuVerilog.v"),
+    ("""\$(?:system|fopen|fclose|fwrite|fdisplay|finish|stop)\b""".r,
+      "unsynthesizable system tasks ($system/$fopen/$finish/$stop) are not allowed in AgentCfuVerilog.v")
+  )
+  private val timescaleLineRe = """(?m)^\s*`timescale\b[^\n]*\n?""".r
+
+  def resolveVerilogFile(verilogFile: File): File = {
+    if (verilogFile.isFile) return verilogFile
+    if (!verilogFile.isAbsolute) {
+      var dir = new File(".").getCanonicalFile
+      var depth = 0
+      while (dir != null && depth < 8) {
+        val candidate = new File(dir, verilogFile.getPath)
+        if (candidate.isFile) return candidate
+        dir = dir.getParentFile
+        depth += 1
+      }
+    }
+    verilogFile
+  }
+
+  def loadAndValidateVerilog(verilogFile: File): String = {
+    val resolved = resolveVerilogFile(verilogFile)
+    require(resolved.isFile, s"AgentCfuVerilog file does not exist: ${verilogFile.getPath}")
+    val raw = new String(Files.readAllBytes(resolved.toPath), StandardCharsets.UTF_8)
+    require(raw.trim.nonEmpty, s"AgentCfuVerilog file is empty: ${verilogFile.getPath}")
+    // Strip comments for structural checks without altering emitted code.
+    val stripped = raw
+      .replaceAll("""(?s)/\*.*?\*/""", " ")
+      .replaceAll("""//[^\n]*""", "")
+    require(
+      moduleDeclRe.findFirstIn(stripped).isDefined,
+      s"AgentCfuVerilog file must declare `module AgentCfuVerilog`: ${verilogFile.getPath}"
+    )
+    for ((pattern, reason) <- forbiddenConstructs) {
+      require(pattern.findFirstIn(stripped).isEmpty, s"$reason (${verilogFile.getPath})")
+    }
+    // MiCoSoc.v / AgentCfu.v already emit top-level timescale; drop duplicates.
+    timescaleLineRe.replaceAllIn(raw, "")
+  }
+}
+
+/**
+  * Read-only host wrapper for `--hw-lang verilog` designs.
+  *
+  * Sets its Verilog definition name to `AgentCfu` so MiCoSocGen, GenAgentCfu,
+  * Yosys (`--top AgentCfu`), and Vivado (`REF_NAME == AgentCfu`) see the exact
+  * same CFU hierarchy boundary as the SpinalHDL path, encompassing both the
+  * `CfuLsu` TileLink bridge and the inlined `AgentCfuVerilog` module.
+  */
+class AgentCfuVerilogHost(
+    cfuParam: CfuBusParameter,
+    busParam: BusParameter,
+    p: AgentCfuParameter,
+    verilogFile: File
+) extends Component {
+  setDefinitionName("AgentCfu")
+
+  require(!p.withTilelink || busParam.dataWidth == p.xlen,
+    "AgentCfu TileLink width must match AgentCfu xlen")
+  require(cfuParam.CFU_FUNCTION_ID_W == 3, "AgentCfuVerilogHost requires the funct3 bus")
+  require(cfuParam.CFU_RAW_INSN_W == 32, "AgentCfuVerilogHost requires the full raw instruction")
+  require(cfuParam.CFU_INPUTS >= 2 && cfuParam.CFU_OUTPUTS >= 1,
+    "AgentCfuVerilogHost requires 2 CFU inputs and 1 CFU output")
+
+  val io = new Bundle {
+    val bus = slave(CfuBus(cfuParam))
+    val dBus = p.withTilelink generate master(tilelink.Bus(busParam))
+  }
+
+  private val verilogSource = AgentCfuVerilogHost.loadAndValidateVerilog(verilogFile)
+  val core = new AgentCfuVerilogBlackBox(cfuParam, p, verilogSource)
+
+  // Command / response wiring
+  core.io.cmd_valid := io.bus.cmd.valid
+  io.bus.cmd.ready := core.io.cmd_ready
+  core.io.cmd_function_id := io.bus.cmd.function_id
+  core.io.cmd_funct7 := io.bus.cmd.raw_insn(31 downto 25).asUInt
+  core.io.cmd_raw_insn := io.bus.cmd.raw_insn
+  core.io.cmd_inputs_0 := io.bus.cmd.inputs(0)
+  core.io.cmd_inputs_1 := io.bus.cmd.inputs(1)
+  core.io.cmd_state_index := io.bus.cmd.state_index.resized
+  core.io.cmd_cfu_index := io.bus.cmd.cfu_index.resized
+
+  io.bus.rsp.valid := core.io.rsp_valid
+  core.io.rsp_ready := io.bus.rsp.ready
+  io.bus.rsp.outputs(0) := core.io.rsp_outputs_0
+  if (cfuParam.CFU_WITH_STATUS) {
+    io.bus.rsp.status := core.io.rsp_status
+  }
+  if (cfuParam.CFU_REQ_RESP_ID_W > 0) {
+    val latchedReqId = Reg(UInt(cfuParam.CFU_REQ_RESP_ID_W bits)) init (0)
+    when(io.bus.cmd.fire) {
+      latchedReqId := io.bus.cmd.request_id
+    }
+    io.bus.rsp.response_id := latchedReqId
+  } else {
+    io.bus.rsp.response_id := 0
+  }
+
+  // Optional CfuLsu TileLink bridge
+  if (p.withTilelink) {
+    val lsu = new CfuLsu(
+      io.dBus,
+      CfuLsuParameter(
+        dataWidth = p.xlen,
+        vectorBytes = p.vectorBytes,
+        addressWidth = p.addressWidth,
+        withLoad = p.withLoad,
+        withStore = p.withStore,
+        advancedMem = p.advancedMem,
+        burstMem = p.burstMem
+      )
+    )
+    lsu.cmd.load := core.io.lsu_cmd_load
+    lsu.cmd.store := core.io.lsu_cmd_store
+    lsu.cmd.address := core.io.lsu_cmd_addr
+    lsu.cmd.lastBeat.allowOverride
+    lsu.cmd.lastBeat := core.io.lsu_cmd_last_beat
+    core.io.lsu_cmd_ready := lsu.cmd.ready
+
+    core.io.lsu_load_valid := lsu.load.valid
+    core.io.lsu_load_last := lsu.loadFlow.last
+    core.io.lsu_load_index := lsu.load.index
+    core.io.lsu_load_data := lsu.load.data
+
+    core.io.lsu_store_index := lsu.store.index
+    lsu.store.data := core.io.lsu_store_data
+
+    core.io.lsu_done := lsu.done
+    core.io.lsu_error := lsu.error
+    core.io.lsu_busy := lsu.busy
+  } else {
+    core.io.lsu_cmd_ready := False
+    core.io.lsu_load_valid := False
+    core.io.lsu_load_last := False
+    core.io.lsu_load_index := 0
+    core.io.lsu_load_data := 0
+    core.io.lsu_store_index := 0
+    core.io.lsu_done := False
+    core.io.lsu_error := False
+    core.io.lsu_busy := False
   }
 }

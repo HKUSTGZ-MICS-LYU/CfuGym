@@ -49,6 +49,7 @@ class MiCoSocParam {
   var AgentCfuStore = true
   var AgentCfuAdvancedMem = false
   var AgentCfuBurstMem = false
+  var AgentCfuVerilogPath = Option.empty[String]
   var BitNetCfuV2DotPipeStages = 1
   var BitNetCfuV2QuantPipeStages = 1
   var BitNetCfuV2LoadBufferDepth = 0
@@ -97,6 +98,7 @@ class MiCoSocParam {
     opt[Unit]("agent-cfu-no-store") action { (v, c) => AgentCfuStore = false }
     opt[Unit]("agent-cfu-advanced-mem") action { (v, c) => AgentCfuAdvancedMem = true }
     opt[Unit]("agent-cfu-burst-mem") action { (v, c) => AgentCfuBurstMem = true }
+    opt[String]("agent-cfu-verilog") action { (v, c) => AgentCfuVerilogPath = Some(v) }
     opt[Int]("bitnet-cfu-len") action { (v, c) => BitNetCfuLen = v }
     opt[Int]("bitnet-cfu-width") action { (v, c) => BitNetCfuWidth = v }
     opt[Int]("bitnet-cfu-bus-width") action { (v, c) => BitNetCfuBusWidth = v }
@@ -174,7 +176,8 @@ class MiCoSocParam {
         withStore = AgentCfuTilelink && AgentCfuStore,
         advancedMem = AgentCfuTilelink && AgentCfuAdvancedMem,
         burstMem = AgentCfuTilelink && AgentCfuBurstMem,
-        scalarRegDepth = AgentCfuScalarDepth
+        scalarRegDepth = AgentCfuScalarDepth,
+        verilogPath = AgentCfuVerilogPath
       )
       if(AgentCfuTilelink) {
         vexii.lsuMemDataWidthMin = vexii.lsuMemDataWidthMin max AgentCfuBusWidth

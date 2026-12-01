@@ -104,7 +104,8 @@ class MiCoSoc(p : MiCoSocParam) extends Component {
       withStore = p.AgentCfuTilelink && p.AgentCfuStore,
       advancedMem = p.AgentCfuTilelink && p.AgentCfuAdvancedMem,
       burstMem = p.AgentCfuTilelink && p.AgentCfuBurstMem,
-      scalarRegDepth = p.AgentCfuScalarDepth)
+      scalarRegDepth = p.AgentCfuScalarDepth,
+      verilogPath = p.AgentCfuVerilogPath)
 
     val cfu = p.useMiCoVpu generate new TilelinkVpuCfuFiber(vpuParam, p.vexii.xlen) {
       mainBus << bus

@@ -9,6 +9,7 @@
 // class AgentCfuFiber(p, xlen) exposing `logic.cfuBus` and `bus`.
 package vexiiriscv.soc.mico
 
+import java.io.File
 import spinal.core._
 import spinal.core.fiber._
 import spinal.lib.bus.tilelink
@@ -87,15 +88,23 @@ class AgentCfuFiber(p: AgentCfuParameter, xlen: Int) extends Area {
   val logic = Fiber build new Area {
     val cfuParam = AgentCfuFiber.getCfuBusParameters(xlen)
     val cfuBus = CfuBus(cfuParam)
-    val cfu = if (p.withTilelink) {
+    val busParam = if (p.withTilelink) {
       bus.m2s forceParameters AgentCfuFiber.getM2sParameters(AgentCfuFiber.this, p)
       bus.s2m.supported load tilelink.S2mSupport.none()
-      new AgentCfu(cfuParam, bus.bus.p, p)
+      bus.bus.p
     } else {
-      new AgentCfu(cfuParam, AgentCfuFiber.dummyBusParameter(p), p)
+      AgentCfuFiber.dummyBusParameter(p)
     }
 
-    cfu.io.bus <> cfuBus
-    if (p.withTilelink) cfu.io.dBus <> bus.bus
+    p.verilogPath match {
+      case Some(path) if path.nonEmpty =>
+        val cfu = new AgentCfuVerilogHost(cfuParam, busParam, p, new File(path))
+        cfu.io.bus <> cfuBus
+        if (p.withTilelink) cfu.io.dBus <> bus.bus
+      case _ =>
+        val cfu = new AgentCfu(cfuParam, busParam, p)
+        cfu.io.bus <> cfuBus
+        if (p.withTilelink) cfu.io.dBus <> bus.bus
+    }
   }
 }

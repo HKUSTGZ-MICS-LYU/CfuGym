@@ -30,7 +30,8 @@ case class GenAgentCfuConfig(
     load: Boolean = true,
     store: Boolean = true,
     advancedMem: Boolean = false,
-    burstMem: Boolean = false
+    burstMem: Boolean = false,
+    verilogPath: Option[String] = None
 )
 
 object GenAgentCfu extends App {
@@ -48,6 +49,7 @@ object GenAgentCfu extends App {
     opt[Unit]("agent-cfu-no-store").action((_, c) => c.copy(store = false))
     opt[Unit]("agent-cfu-advanced-mem").action((_, c) => c.copy(advancedMem = true))
     opt[Unit]("agent-cfu-burst-mem").action((_, c) => c.copy(burstMem = true))
+    opt[String]("agent-cfu-verilog").action((v, c) => c.copy(verilogPath = Some(v))).text("Path to AgentCfuVerilog.v for Verilog mode")
   }
 
   val config = parser.parse(args, GenAgentCfuConfig()).getOrElse(sys.exit(1))
@@ -62,7 +64,8 @@ object GenAgentCfu extends App {
     withStore = config.tilelink && config.store,
     advancedMem = config.tilelink && config.advancedMem,
     burstMem = config.tilelink && config.burstMem,
-    scalarRegDepth = config.scalarDepth
+    scalarRegDepth = config.scalarDepth,
+    verilogPath = config.verilogPath
   )
 
   // Same bus construction the SoC uses: the CPU-facing CfuBus width comes from
@@ -73,7 +76,12 @@ object GenAgentCfu extends App {
   new File(config.outDir).mkdirs()
 
   val report = SpinalConfig(targetDirectory = config.outDir)
-    .generateVerilog(new AgentCfu(cfuParam, busParam, p))
+    .generateVerilog(
+      p.verilogPath match {
+        case Some(path) if path.nonEmpty => new AgentCfuVerilogHost(cfuParam, busParam, p, new File(path))
+        case _ => new AgentCfu(cfuParam, busParam, p)
+      }
+    )
 
   println(s"[GenAgentCfu] wrote ${config.outDir}/${report.toplevel.definitionName}.v")
 }

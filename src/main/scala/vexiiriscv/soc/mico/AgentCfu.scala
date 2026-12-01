@@ -37,7 +37,8 @@ case class AgentCfuParameter(
     withStore: Boolean = true,
     advancedMem: Boolean = false,
     burstMem: Boolean = false,
-    scalarRegDepth: Int = 4
+    scalarRegDepth: Int = 4,
+    verilogPath: Option[String] = None
 ) {
   def this(
       xlen: Int,
@@ -47,7 +48,20 @@ case class AgentCfuParameter(
       withTilelink: Boolean,
       withLoad: Boolean,
       withStore: Boolean
-  ) = this(xlen, vlen, regDepth, addressWidth, withTilelink, withLoad, withStore, false, false, 4)
+  ) = this(xlen, vlen, regDepth, addressWidth, withTilelink, withLoad, withStore, false, false, 4, None)
+
+  def this(
+      xlen: Int,
+      vlen: Int,
+      regDepth: Int,
+      addressWidth: Int,
+      withTilelink: Boolean,
+      withLoad: Boolean,
+      withStore: Boolean,
+      advancedMem: Boolean,
+      burstMem: Boolean,
+      scalarRegDepth: Int
+  ) = this(xlen, vlen, regDepth, addressWidth, withTilelink, withLoad, withStore, advancedMem, burstMem, scalarRegDepth, None)
 
   require(xlen > 0 && xlen % 8 == 0 && isPow2(xlen),
     "AgentCfu xlen must be a positive power-of-two, byte-aligned width")
