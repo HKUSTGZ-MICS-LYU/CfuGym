@@ -207,7 +207,13 @@ def check_conformance(state: CfuDesignState) -> CfuDesignState:
             oracle_failure = True
             errors.append(feedback.conformance_build_error(build, build_argv))
         else:
-            for argv in commands.agent_cfu_sim_commands(state, isa_spec, elf=elf):
+            from ...runtime import coding_tools
+            emitted = coding_tools.run_amaranth_emit(state, toolbox, stage="conformance", rung=rung)
+            if emitted is not None:
+                results.append(emitted)
+            if emitted is not None and emitted.get("returncode") not in (0, None):
+                errors.append(f"Amaranth Verilog emission failed: {emitted.get('command', '')[:200]}")
+            for argv in ([] if errors else commands.agent_cfu_sim_commands(state, isa_spec, elf=elf)):
                 sim = effects.run_command(
                     state, toolbox, argv, stage="conformance", rung=rung,
                     command_id="soc_sim", timeout=3600, mutate=True,

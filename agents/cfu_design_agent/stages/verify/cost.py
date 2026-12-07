@@ -110,7 +110,14 @@ def _estimate_cost(state: CfuDesignState, *, transition: bool = True) -> CfuDesi
     else:
         # Agent runs synthesize the standalone CFU first: GenAgentCfu elaborates
         # only the overlaid AgentCfu class, so Yosys never sees the CPU/SoC.
-        for argv in generator_commands:
+        if generator_commands:
+            from ...runtime import coding_tools
+            emitted = coding_tools.run_amaranth_emit(state, toolbox, stage="cost", rung="cost")
+            if emitted is not None:
+                results.append(emitted)
+                if emitted.get("returncode") not in (0, None):
+                    errors.append(f"Amaranth Verilog emission failed: {emitted.get('command', '')[:200]}")
+        for argv in ([] if errors else generator_commands):
             result = effects.run_command(state, toolbox, argv, stage="cost", rung="cost", timeout=1800, mutate=True)
             results.append(result)
             if result.get("cancelled"):

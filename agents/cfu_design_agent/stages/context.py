@@ -41,7 +41,7 @@ def load_context(state: CfuDesignState) -> CfuDesignState:
     # misconfiguration, so it must not fail the load_context gate.
     withheld: list[str] = []
     hw_lang = normalize_hw_lang(state.get("hw_lang"))
-    base_context = default_context_files(hw_lang) if hw_lang == "verilog" else DEFAULT_CONTEXT_FILES
+    base_context = default_context_files(hw_lang) if hw_lang != "spinal" else DEFAULT_CONTEXT_FILES
     seen: set[str] = set()
     for path in [*base_context, *context_sources]:
         if path in seen:

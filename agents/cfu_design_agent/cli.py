@@ -304,11 +304,12 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--hw-lang",
-        choices=("spinal", "verilog"),
+        choices=("spinal", "verilog", "amaranth"),
         default=os.environ.get("CFU_AGENT_HW_LANG", "spinal"),
         help="Hardware design language for the AgentCfu overlay: spinal (default, "
-        "AgentCfu.scala/AgentCfuFiber.scala) or verilog (AgentCfuVerilog.v wrapped "
-        "inside the read-only AgentCfuVerilogHost with CfuLsu).",
+        "AgentCfu.scala/AgentCfuFiber.scala), verilog (AgentCfuVerilog.v wrapped "
+        "inside the read-only AgentCfuVerilogHost with CfuLsu), or amaranth "
+        "(CFU-Playground-style AgentCfuAmaranth.py compiled to AgentCfuVerilog.v).",
     )
     parser.add_argument("--export-graph", default="", help="Directory for Mermaid/ASCII graph visualization.")
     parser.add_argument("--checkpoint", action="store_true", help="Persist LangGraph checkpoints within this run (requires an explicit --run-id to resume later).")

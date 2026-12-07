@@ -155,16 +155,18 @@ def hardware_integrity_problems(state: CfuDesignState, toolbox: RepoToolbox, *,
                 "config": instruction_encoding.configuration(spec),
                 "hw_lang": hw_lang}
     encoding["config_hash"] = instruction_encoding.digest(encoding["config"])
-    if hw_lang == "verilog":
+    if hw_lang in ("verilog", "amaranth"):
         note = (
-            "verilog mode: static Scala/RTL encoding and fixed-result lint skipped; "
+            f"{hw_lang} mode: static Scala/RTL encoding and fixed-result lint skipped; "
             "validated by Verilator/Yosys lint, conformance, and simulation"
         )
         encoding["source"] = {"checked": False, "unchecked": [note], "problems": []}
         if rtl_path is not None:
             encoding["rtl"] = {"checked": False, "unchecked": [note], "problems": []}
         encoding["checked"] = False
-        encoding["proof_scope"] = "verilog mode: Verilator/Yosys syntax/synthesis only; functional checks in conformance/sim"
+        encoding["proof_scope"] = (
+            f"{hw_lang} mode: Verilator/Yosys syntax/synthesis only; functional checks in conformance/sim"
+        )
         if evidence is not None:
             evidence.update(encoding)
         return []

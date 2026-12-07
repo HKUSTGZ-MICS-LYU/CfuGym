@@ -19,55 +19,46 @@ def _hw_lang(state: CfuDesignState) -> str:
 
 
 def agent_cfu_verilog_overlay_path(state: CfuDesignState) -> str:
-    """Repo-relative workspace path of AgentCfuVerilog.v in verilog mode, else ""."""
+    """Repo-relative workspace path of AgentCfuVerilog.v in verilog/amaranth mode, else ''."""
     run_root = str(state.get("run_root", "") or "").strip("/")
-    if not run_root or _hw_lang(state) != "verilog":
+    if not run_root or _hw_lang(state) not in ("verilog", "amaranth"):
         return ""
     return tools.design_workspace_rel(run_root, "AgentCfuVerilog.v")
 
 
-def agent_cfu_verilog_lint_commands(rtl_path: str, *, top: str = "AgentCfu") -> list[tuple[str, list[str]]]:
-    """Host-owned Verilator lint + Yosys hierarchy/proc synthesis preflight for Verilog mode.
+def agent_cfu_amaranth_overlay_path(state: CfuDesignState) -> str:
+    """Repo-relative workspace path of AgentCfuAmaranth.py in amaranth mode, else ''."""
+    run_root = str(state.get("run_root", "") or "").strip("/")
+    if not run_root or _hw_lang(state) != "amaranth":
+        return ""
+    return tools.design_workspace_rel(run_root, "AgentCfuAmaranth.py")
 
-    Uses separate `-p` flags for Yosys so argv stays completely free of shell
-    metacharacters (`;`), satisfying `policy._check_command_paths`.
-    """
+
+def agent_cfu_amaranth_emit_command(state: CfuDesignState, spec: dict | None = None) -> list[str]:
+    """Host-owned Amaranth -> AgentCfuVerilog.v compiler command in amaranth mode."""
+    src_path, out_path = agent_cfu_amaranth_overlay_path(state), agent_cfu_verilog_overlay_path(state)
+    if not src_path or not out_path:
+        return []
+    isa = spec if isinstance(spec, dict) else (state.get("isa_spec", {}) or {})
+    flags = [f.replace("--agent-cfu-", "--") for f in agent_cfu_datapath_flags(isa)
+             if f not in ("--agent-cfu-advanced-mem", "--agent-cfu-burst-mem")]
+    return ["python3", "skills/cfu-designer/scripts/emit_agent_cfu_amaranth.py",
+            "--src", src_path, "--out", out_path, *flags]
+
+
+def agent_cfu_verilog_lint_commands(rtl_path: str, *, top: str = "AgentCfu") -> list[tuple[str, list[str]]]:
+    """Verilator lint + Yosys synthesis preflight for verilog/amaranth modes (no `;`)."""
     return [
-        (
-            "verilator_lint",
-            [
-                "verilator",
-                "--lint-only",
-                "-sv",
-                "-Wall",
-                "-Wno-DECLFILENAME",
-                "-Wno-UNUSEDSIGNAL",
-                "-Wno-UNUSEDPARAM",
-                "-Wno-VARHIDDEN",
-                "-Wno-PINCONNECTEMPTY",
-                "-Wno-SYNCASYNCNET",
-                "--top-module",
-                top,
-                rtl_path,
-            ],
-        ),
-        (
-            "yosys_lint",
-            [
-                "yosys",
-                "-q",
-                "-p",
-                f"read_verilog -sv {rtl_path}",
-                "-p",
-                f"hierarchy -check -top {top}",
-                "-p",
-                "proc",
-                "-p",
-                "opt_clean",
-                "-p",
-                "check -assert",
-            ],
-        ),
+        ("verilator_lint", [
+            "verilator", "--lint-only", "-sv", "-Wall", "-Wno-DECLFILENAME",
+            "-Wno-UNUSEDSIGNAL", "-Wno-UNUSEDPARAM", "-Wno-VARHIDDEN",
+            "-Wno-PINCONNECTEMPTY", "-Wno-SYNCASYNCNET", "--top-module", top, rtl_path,
+        ]),
+        ("yosys_lint", [
+            "yosys", "-q", "-p", f"read_verilog -sv {rtl_path}",
+            "-p", f"hierarchy -check -top {top}", "-p", "proc",
+            "-p", "opt_clean", "-p", "check -assert",
+        ]),
     ]
 
 
@@ -371,7 +362,7 @@ def agent_cfu_overlay_settings(state: CfuDesignState) -> list[str]:
     run_root = state.get("run_root", "")
     if not run_root or not gates.is_agent_cfu_run(state):
         return []
-    if _hw_lang(state) == "verilog":
+    if _hw_lang(state) in ("verilog", "amaranth"):
         return []
     design_dir = f"{run_root}/{DESIGN_WORKSPACE_SUBDIR}"
     # Add the workspace design dir and drop the tracked scaffolds from the
@@ -448,16 +439,23 @@ def agent_cfu_sim_commands(
     state: CfuDesignState,
     spec: dict,
     elf: str = "",
+    *,
+    baseline: bool = False,
 ) -> list[list[str]]:
-    """Simulation command for the overlaid agent design, when an ELF is known."""
+    """Simulation command for the overlaid agent design, when an ELF is known.
+
+    When ``baseline=True`` (used by scalar reference/profile runs before any
+    hardware design is authored or emitted), omit workspace overlay settings
+    and ``--agent-cfu-verilog`` so the tracked default AgentCfu scaffold is used.
+    """
     elf = str(elf or state.get("benchmark_project", {}).get("elf_path", "") or "")
     if not elf:
         return []
     run_root = state.get("run_root", "")
     if not run_root:
         return []
-    settings = agent_cfu_overlay_settings(state)
-    verilog_path = agent_cfu_verilog_overlay_path(state)
+    settings = [] if baseline else agent_cfu_overlay_settings(state)
+    verilog_path = "" if baseline else agent_cfu_verilog_overlay_path(state)
     verilog_flag = ["--agent-cfu-verilog", verilog_path] if verilog_path else []
     flags = [*agent_cfu_gen_flags(spec, state.get("target_frequency_mhz")), *verilog_flag]
     run_main = " ".join(

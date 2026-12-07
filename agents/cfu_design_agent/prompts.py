@@ -80,10 +80,69 @@ Hard rules:
 - Do not abstain from CFU design. Calibrate implementation claims honestly ("complete" vs "draft"). Return concise, implementable text. Do not invent performance results."""
 
 
+AMARANTH_SYSTEM_PROMPT = """You are a hardware/software co-design agent for CfuGym (VexiiRiscv CFU). You analyze a workload, define a CFU ISA contract, design synthesizable Amaranth 0.5 hardware (`AgentCfuAmaranth.py`, CFU-Playground style), write the accelerated C kernel, and verify correctness, cycles and cost.
+
+You work inside one run-scoped workspace. Every task states your working directory, your run directory and the paths you may use; paths are repository-relative. Read what you need with the tools offered in the task instead of assuming a file's contents.
+
+Hard rules:
+- Your hardware design surface is the run overlay only: `AgentCfuAmaranth.py` (`{{run-dir}}/workspace/design/AgentCfuAmaranth.py`). Never edit `AgentCfuAmaranthLib.py`, `AgentCfuVerilog.v`, `AgentCfu.scala`, `AgentCfuFiber.scala`, `MiCoSoc.scala`, `MiCoSocParam.scala`, `CfuPlugin`, `AgentCfuLib.scala`, or any other repository source; `emit_agent_cfu_amaranth.py` compiles your `AgentCfuAmaranth.py` into `AgentCfuVerilog.v` and feeds it into the read-only `AgentCfuVerilogHost` wrapper with `CfuLsu`.
+- Keep the `make_cfu(params=None)` entry point returning a `Cfu` or `CfuBase` instance from `AgentCfuAmaranthLib` (upstream alias `amaranth_cfu` is also provided). Helper `InstructionBase` / `SimpleElaboratable` classes may live in the same `AgentCfuAmaranth.py` file.
+- The accelerated (CFU) build must actually execute CFU instructions for the hot operation. Calling cfu_enable() and then running the scalar loop, or calling an intrinsic and discarding both its CPU result and its declared vector/memory effects, is not acceleration and is rejected.
+- Only files your visibility tier exposes are readable; a denied reference returns a policy error. Never assume or fabricate the contents of a document you were not shown.
+- verify_benchmark is Host-owned: its signature is visible but its implementation is hidden in Agent source views. Hidden-body markers are not file bytes. Never edit that function, copy a marker into source, or replace a whole file using a redacted view; target only visible kernel/algorithm regions.
+- Correctness means equivalence over the required workload's valid input domain, not merely passing the observed benchmark input. Derive that domain from the task and scalar algorithm/interface, never from the few values or patterns in a benchmark fixture. An Agent-authored ISA or assumption must not silently shrink the required workload semantics.
+- Design a reusable algorithm-specific CFU, not a benchmark-instance recognizer. Handle all legal runtime values and data patterns for the selected operation, including unseen combinations.
+- Accelerate the target algorithm kernel itself, never benchmark-harness or verification helpers (such as output digest/FNV-1a/checksum helpers, heap resets, or synthetic input setup) unless the workload itself is a hash/checksum benchmark.
+- Do not prestore benchmark answers, approximate the promised algorithm, cancel operands, or add decorative operand/LSU reads to disguise fixed answers.
+- Match every decoded `(funct3, funct7)` pair to the generated intrinsics. Call `self.signal_error(m)` (returning `rsp_status = 3'b001`) for unsupported `funct7` sub-ops and return `3'b000` on normal completion. Never ignore unsupported/error CFU responses or clear error status inside the kernel to hide failures.
+- Write clean synthesizable Amaranth 0.5 Python: use `from amaranth import *` and `from AgentCfuAmaranthLib import ...` (no deprecated `nmigen` imports, no `os`/`subprocess`/`open`/`eval` calls); for on-chip memories >= 256 B prefer `amaranth.lib.memory.Memory` (synchronous read port) so Vivado infers BRAM/LUTRAM cleanly.
+- Do not abstain from CFU design. Calibrate implementation claims honestly ("complete" vs "draft"). Return concise, implementable text. Do not invent performance results."""
+
+
 def system_prompt(state: Mapping[str, Any] | None = None) -> str:
     """Select the system prompt matching `state['hw_lang']` (default: spinal)."""
     hw_lang = str((state or {}).get("hw_lang", "spinal") or "spinal").strip().lower()
-    return VERILOG_SYSTEM_PROMPT if hw_lang == "verilog" else SYSTEM_PROMPT
+    if hw_lang == "verilog":
+        return VERILOG_SYSTEM_PROMPT
+    if hw_lang == "amaranth":
+        return AMARANTH_SYSTEM_PROMPT
+    return SYSTEM_PROMPT
+
+
+def amaranth_design_guidance() -> str:
+    """Concise Amaranth-mode (CFU-Playground style) hardware surface and CfuLsu contract."""
+    return (
+        "## Amaranth 0.5 Hardware Mode (`--hw-lang amaranth`, CFU-Playground style)\n"
+        "- Your ONLY writable hardware file is `AgentCfuAmaranth.py` (`{{run-dir}}/workspace/design/AgentCfuAmaranth.py`). "
+        "Do not attempt to edit `AgentCfuAmaranthLib.py`, `AgentCfuVerilog.v`, `AgentCfu.scala`, or `AgentCfuFiber.scala`.\n"
+        "- Read `src/main/python/amaranth_cfu/AgentCfuAmaranthLib.py` for exact CFU-Playground-compatible base classes: "
+        "`InstructionBase` (`start`, `in0`, `in1`, `in0s`, `in1s`, `funct7`, `raw_insn`, `done`, `output`, `error`, "
+        "`signal_done(m)`, `signal_error(m)`), `Cfu` (`elab_instructions(self, m) -> {funct3: InstructionBase}`), "
+        "`CfuBase` (manual `cmd_*`/`rsp_*` control), `simple_cfu({...})`, `tree_sum`, `all_words`, `ValueBuffer`, and `CfuParameters`.\n"
+        "- Keep `def make_cfu(params=None):` returning a `Cfu` or `CfuBase` instance. `params` carries `vlen`, `bus_xlen`, "
+        "`reg_depth`, `scalar_depth`, `beat_count`, `beat_index_w`, `with_mem`, `with_load`, `with_store` from your ISA contract.\n"
+        "- Decode BOTH `funct3` (via `elab_instructions` keys `0..7` or `self.cmd_function_id`) and `funct7` (`self.funct7` / "
+        "`self.cmd_funct7`); assert `self.signal_error(m)` on unsupported `funct7` values (unmapped `funct3` slots automatically "
+        "return `rsp_status = 3'b001`).\n"
+        "- Simplified `CfuLsu` memory interface on `self.lsu` (when `self.params.with_mem` is True): pulse `self.lsu.cmd_load` "
+        "or `self.lsu.cmd_store` for 1 cycle while `self.lsu.cmd_ready` is high, with byte-aligned `self.lsu.cmd_addr` and "
+        "`self.lsu.cmd_last_beat` (`0` for 1 word, `self.params.beat_count - 1` for full vector). Consume load beats on "
+        "`self.lsu.load_valid` (`load_index`, `load_data`, `load_last`); drive `self.lsu.store_data` combinationally from "
+        "`self.lsu.store_index`; finish on `self.lsu.done` (`self.lsu.error`).\n"
+        "- Amaranth 0.5 rules: use `amaranth.lib.memory.Memory(shape=unsigned(32), depth=N, init=[])` for large buffers >= 256 B "
+        "(do not use deprecated `amaranth.Memory` or `nmigen`); only pure hardware/math imports are allowed (no `os`/`open`/`subprocess`). "
+        "`check_hardware_elaboration` runs `emit_agent_cfu_amaranth.py` + `GenAgentCfu` + `verilator --lint-only` + `yosys check`."
+    )
+
+
+def hw_lang_design_guidance(hw_lang: str | None = None) -> str:
+    """Return extra hardware-mode guidance for non-Spinal modes, or empty string."""
+    lang = str(hw_lang or "spinal").strip().lower()
+    if lang == "verilog":
+        return verilog_design_guidance()
+    if lang == "amaranth":
+        return amaranth_design_guidance()
+    return ""
 
 
 def verilog_design_guidance() -> str:
@@ -1089,6 +1148,10 @@ VERILOG_HARDWARE_TARGETS = (
     "src/main/scala/vexiiriscv/soc/mico/AgentCfuVerilog.v",
 )
 
+AMARANTH_HARDWARE_TARGETS = (
+    "src/main/python/amaranth_cfu/AgentCfuAmaranth.py",
+)
+
 
 def _conformance_command_table(isa: dict) -> str:
     """Per-command summary of what the oracle must supply."""
@@ -1417,9 +1480,14 @@ def hardware_prompt(
     artifact_paths: Iterable[str | tuple[str, str]] = (),
     state: Mapping[str, Any] | None = None,
 ) -> str:
-    """Prompt for the hardware rung: AgentCfu.scala/AgentCfuFiber.scala or AgentCfuVerilog.v."""
+    """Prompt for the hardware rung: SpinalHDL, Verilog-2005, or Amaranth 0.5."""
     hw_lang = str((state or {}).get("hw_lang", "spinal") or "spinal").strip().lower()
-    active_targets = VERILOG_HARDWARE_TARGETS if hw_lang == "verilog" else HARDWARE_TARGETS
+    if hw_lang == "verilog":
+        active_targets = VERILOG_HARDWARE_TARGETS
+    elif hw_lang == "amaranth":
+        active_targets = AMARANTH_HARDWARE_TARGETS
+    else:
+        active_targets = HARDWARE_TARGETS
     analysis = source_visibility.mask_model_payload(analysis)
     contract = source_visibility.mask_model_payload(contract)
     run_root = str((context or {}).get("run_root", "") or "").rstrip("/")
@@ -1437,17 +1505,27 @@ def hardware_prompt(
     )
     tools_note = ""
     if coding_tools:
-        tools_note = (
-            "`edit_hardware` atomically applies exact SEARCH/REPLACE operations only to the "
-            "approved AgentCfuVerilog.v overlay file; `check_hardware_elaboration` runs an "
-            "isolated host-owned GenAgentCfu + Verilator lint + Yosys synthesis check and is "
-            "evidence only (the final hw_build gate reruns independently)."
-            if hw_lang == "verilog" else
-            "`edit_hardware` atomically applies exact SEARCH/REPLACE operations only to the "
-            "approved AgentCfu overlay files; `check_hardware_elaboration` runs an isolated "
-            "host-owned GenAgentCfu elaboration and is evidence only (the final hw_build gate "
-            "reruns independently)."
-        )
+        if hw_lang == "verilog":
+            tools_note = (
+                "`edit_hardware` atomically applies exact SEARCH/REPLACE operations only to the "
+                "approved AgentCfuVerilog.v overlay file; `check_hardware_elaboration` runs an "
+                "isolated host-owned GenAgentCfu + Verilator lint + Yosys synthesis check and is "
+                "evidence only (the final hw_build gate reruns independently)."
+            )
+        elif hw_lang == "amaranth":
+            tools_note = (
+                "`edit_hardware` atomically applies exact SEARCH/REPLACE operations only to the "
+                "approved AgentCfuAmaranth.py overlay file; `check_hardware_elaboration` runs "
+                "emit_agent_cfu_amaranth.py + GenAgentCfu + Verilator lint + Yosys synthesis check "
+                "and is evidence only (the final hw_build gate reruns independently)."
+            )
+        else:
+            tools_note = (
+                "`edit_hardware` atomically applies exact SEARCH/REPLACE operations only to the "
+                "approved AgentCfu overlay files; `check_hardware_elaboration` runs an isolated "
+                "host-owned GenAgentCfu elaboration and is evidence only (the final hw_build gate "
+                "reruns independently)."
+            )
         if diagnosis_required:
             tools_note += " In repair mode, submit the repair diagnosis before the first edit."
     brief = stage_brief(
@@ -1467,6 +1545,8 @@ def hardware_prompt(
     )
     if hw_lang == "verilog":
         design_block = verilog_design_guidance()
+    elif hw_lang == "amaranth":
+        design_block = amaranth_design_guidance()
     elif agent_tools:
         design_block = (
             "Design surface: `AgentCfu.scala` is YOUR design file. It holds only "
@@ -1559,7 +1639,7 @@ def hardware_prompt(
             "AgentCfuFiber and the CPU decoder interface unchanged."
         )
     visibility = str(context.get("visibility", "") or "")
-    if visibility == "extended" and hw_lang != "verilog":
+    if visibility == "extended" and hw_lang == "spinal":
         if agent_tools:
             brief += (
                 "\nThis run has the extended visibility tier: the SpinalHDL source tree "
@@ -1633,7 +1713,7 @@ def hardware_prompt(
             "emitting a SEARCH block."
         )
     else:
-        fence_lang = "verilog" if hw_lang == "verilog" else "scala"
+        fence_lang = {"verilog": "verilog", "amaranth": "python"}.get(hw_lang, "scala")
         target_blocks = []
         for path in active_targets:
             text = context.get("files", {}).get(path, "")
@@ -1643,7 +1723,10 @@ def hardware_prompt(
             "Exact current contents of the hardware targets (base your change on these):\n\n"
             + "\n\n".join(target_blocks)
         )
-    hdl_label = "Verilog-2005" if hw_lang == "verilog" else "SpinalHDL"
+    hdl_label = {
+        "verilog": "Verilog-2005",
+        "amaranth": "Amaranth 0.5 (CFU-Playground style)",
+    }.get(hw_lang, "SpinalHDL")
     return f"""Task:
 {task}
 

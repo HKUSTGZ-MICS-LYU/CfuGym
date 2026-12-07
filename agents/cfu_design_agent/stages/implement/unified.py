@@ -54,6 +54,9 @@ def implement_with_tools(state: CfuDesignState, *, client: Any = None) -> CfuDes
         if not commands:
             return {"returncode": 1, "stderr_tail": "no isolated hardware check command"}
         check_toolbox = stage_services._toolbox_for_stage(state, "implementation")
+        emitted = coding_tools.run_amaranth_emit(state, check_toolbox, stage="implementation", rung="hw_check")
+        if emitted is not None and emitted.get("returncode") not in (0, None):
+            return emitted
         results = [effects.run_command(state, check_toolbox, argv,
                 stage="implementation", rung="hw_check",
                               command_id="cfu_check_agent", timeout=1800, mutate=True)
@@ -244,11 +247,12 @@ def implement_with_tools(state: CfuDesignState, *, client: Any = None) -> CfuDes
     )
     # Differential mismatches are unattributed: either oracle or design may be wrong.
     scope_line = prompts.repair_scope_note(state)
+    lang_guidance = prompts.hw_lang_design_guidance(hw_lang)
     stage_user = (
         f"Task:\n{state['task']}\n\n{brief}"
         "\n\nHardware targets (edit with `edit_hardware`): " + ", ".join(sorted(hardware_targets))
         + "\nSoftware targets (edit with `edit_software`): " + ", ".join(sorted(software_targets))
-        + (f"\n\n{prompts.verilog_design_guidance()}" if hw_lang == "verilog" else "")
+        + (f"\n\n{lang_guidance}" if lang_guidance else "")
         + schedule_line + "\n\n" + prompts.GENERALITY_REVIEW
         + "\nCurrent failure evidence:\n" + feedback + prompts.prior_draft_block(state)
         + scope_line + (feedback_mod.repair_route_guidance(tool_mode=True) if feedback else "")

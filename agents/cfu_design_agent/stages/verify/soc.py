@@ -76,6 +76,12 @@ def generate_soc(state: CfuDesignState) -> CfuDesignState:
         if not errors and not commands:
             errors.append("no SoC generation command is available for this run")
         if not errors:
+            emitted = coding_tools.run_amaranth_emit(state, toolbox, stage="validation", rung=rung)
+            if emitted is not None:
+                results.append(emitted)
+                if emitted.get("returncode") not in (0, None):
+                    errors.append(f"Amaranth Verilog emission failed: {emitted.get('command', '')[:200]}")
+        if not errors:
             for command in commands:
                 result = effects.run_command(
                     state,

@@ -156,7 +156,9 @@ def profile_embench(state: CfuDesignState) -> CfuDesignState:
                 errors.append(f"embench {config} build failed")
                 break
             elf = embench.elf_path(run_root, name, config)
-            sim_commands = commands_mod.agent_cfu_sim_commands(state, state.get("isa_spec", {}) or {}, elf=elf)
+            sim_commands = commands_mod.agent_cfu_sim_commands(
+                state, state.get("isa_spec", {}) or {}, elf=elf, baseline=True,
+            )
             for sim_command in sim_commands:
                 sim = effects.run_command(
                     state, toolbox, sim_command,

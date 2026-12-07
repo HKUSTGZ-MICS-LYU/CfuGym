@@ -76,7 +76,7 @@ def input_fingerprints(state: dict[str, Any]) -> dict[str, str]:
     from . import hardware_integrity
     hw_input = _hash({"isa": isa, "hardware": hw,
                       "hardware_integrity_version": hardware_integrity.VERSION})
-    if hw_lang == "verilog":
+    if hw_lang != "spinal":
         hw_input = _hash({"hardware": hw_input, "hw_lang": hw_lang})
     sw_input = _hash({"isa": isa, "software": sw})
     # Old checkpoints retain their exact fingerprint vocabulary. New hardware

@@ -67,6 +67,9 @@ tmp/
 vnc_done
 docker_xfce4.lop
 
+# py
+*.pyc
+
 # soc
 soc.h
 .Xil

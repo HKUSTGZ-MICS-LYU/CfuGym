@@ -301,11 +301,21 @@ def run_one(
             if "beebs" in str(build.get("stderr_tail") or "") else ""
         )
     else:
-        sim_commands = commands_mod.agent_cfu_sim_commands(
-            state, state.get("isa_spec") or {}, elf=elf,
+        from . import coding_tools
+        emitted = coding_tools.run_amaranth_emit(
+            state, run_toolbox, stage="conformance", rung="hw_conformance",
         )
-        if not sim_commands:
-            verdict["reason"] = "no simulation command for the agent CFU"
+        if emitted is not None:
+            results.append(emitted)
+        if emitted is not None and emitted.get("returncode") not in (0, None):
+            verdict["reason"] = "Amaranth Verilog emission failed before conformance simulation"
+            sim_commands = []
+        else:
+            sim_commands = commands_mod.agent_cfu_sim_commands(
+                state, state.get("isa_spec") or {}, elf=elf,
+            )
+            if not sim_commands:
+                verdict["reason"] = "no simulation command for the agent CFU"
         for argv in sim_commands:
             sim = effects.run_command(
                 state, run_toolbox, argv, stage="conformance", rung="hw_conformance",

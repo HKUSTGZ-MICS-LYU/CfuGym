@@ -111,6 +111,9 @@ def implement_hw(state: CfuDesignState) -> CfuDesignState:
                 check_index += 1
                 check_commands = commands.agent_cfu_check_commands(state, check_index=check_index)
                 check_toolbox = stage_services._toolbox_for_stage(state, "implementation")
+                emitted = coding_tools.run_amaranth_emit(state, check_toolbox, stage="implementation", rung="hw_check")
+                if emitted is not None and emitted.get("returncode") not in (0, None):
+                    return emitted
                 results = [
                     effects.run_command(
                         state, check_toolbox, command,

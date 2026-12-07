@@ -112,6 +112,31 @@ def render_check_result(result: dict[str, Any], *, label: str, final_gate: str) 
     )[:8000]
 
 
+def run_amaranth_emit(
+    state: dict,
+    toolbox,
+    *,
+    stage: str,
+    rung: str,
+) -> dict[str, Any] | None:
+    """Compile workspace/design/AgentCfuAmaranth.py -> AgentCfuVerilog.v in amaranth mode."""
+    from . import commands, effects
+
+    if str(state.get("hw_lang", "spinal") or "spinal").strip().lower() != "amaranth":
+        return None
+    argv = commands.agent_cfu_amaranth_emit_command(state, state.get("isa_spec") or {})
+    if not argv:
+        return {
+            "returncode": 1,
+            "stderr_tail": "no Amaranth emit command is available for this run",
+            "command": "amaranth_emit",
+        }
+    return effects.run_command(
+        state, toolbox, argv, stage=stage, rung=rung,
+        command_id="amaranth_emit", timeout=180, mutate=True,
+    )
+
+
 def run_verilog_lint(
     state: dict,
     toolbox,
@@ -121,10 +146,10 @@ def run_verilog_lint(
     rung: str,
     top: str = "AgentCfu",
 ) -> list[dict[str, Any]]:
-    """Run host-owned Verilator + Yosys synthesis preflight for `--hw-lang verilog`."""
+    """Run host-owned Verilator + Yosys synthesis preflight for verilog/amaranth modes."""
     from . import commands, effects
 
-    if str(state.get("hw_lang", "spinal") or "spinal").strip().lower() != "verilog":
+    if str(state.get("hw_lang", "spinal") or "spinal").strip().lower() not in ("verilog", "amaranth"):
         return []
     workdir = Path(getattr(toolbox, "workdir", state.get("workdir", "."))).resolve()
     try:
@@ -172,6 +197,9 @@ def build_soc_check(state: dict, toolbox) -> dict:
     if problems:
         return {'returncode': 1, 'stderr_tail': 'hardware integrity: ' + '; '.join(problems)}
     box = stage_services._toolbox_for_stage(state, 'validation')
+    emitted = run_amaranth_emit(state, box, stage='validation', rung='hw_build')
+    if emitted is not None and emitted.get('returncode') not in (0, None):
+        return emitted
     argv = (commands.agent_cfu_overlay_commands(state, state.get('isa_spec') or {})
             or commands._legacy_ladder_commands(state, box)['generate'])
     if not argv:

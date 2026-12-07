@@ -92,14 +92,13 @@ _DIAGNOSTIC_CHARS_MAX = 1400
 
 # Files a design agent cannot edit. When a failure points at one of these, the only
 # actionable move is to change the design (or report a platform defect), so say so.
-_READ_ONLY_PLATFORM_FILES = ("AgentCfuLib.scala",)
+_READ_ONLY_PLATFORM_FILES = ("AgentCfuLib.scala", "AgentCfuAmaranthLib.py")
 
 
 _READ_ONLY_NOTE = (
-    "read-only platform note: this failure references {name}, which is a read-only "
-    "platform file and cannot be edited. Fix the design in your active hardware "
-    "overlay (`AgentCfuVerilog.v` in verilog mode, or `AgentCfu.scala`/`AgentCfuFiber.scala` "
-    "in spinal mode); if the platform itself is wrong, report the defect instead of editing it."
+    "read-only platform note: this failure references {name}, which cannot be edited. "
+    "Fix the design in your active overlay (`AgentCfuAmaranth.py`, `AgentCfuVerilog.v`, "
+    "or `AgentCfu.scala`/`AgentCfuFiber.scala`); report platform defects instead of editing."
 )
 
 

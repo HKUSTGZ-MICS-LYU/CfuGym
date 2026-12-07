@@ -139,7 +139,12 @@ DESIGN_SOURCE_FILES = (
 VERILOG_DESIGN_SOURCE_FILES = (
     "src/main/scala/vexiiriscv/soc/mico/AgentCfuVerilog.v",
 )
-ALL_DESIGN_SOURCE_FILES = DESIGN_SOURCE_FILES + VERILOG_DESIGN_SOURCE_FILES
+AMARANTH_DESIGN_SOURCE_FILES = (
+    "src/main/python/amaranth_cfu/AgentCfuAmaranth.py",
+)
+ALL_DESIGN_SOURCE_FILES = (
+    DESIGN_SOURCE_FILES + VERILOG_DESIGN_SOURCE_FILES + AMARANTH_DESIGN_SOURCE_FILES
+)
 DESIGN_SCAFFOLD_ROOT = "src/main/scala/vexiiriscv/soc/mico"
 DESIGN_WORKSPACE_SUBDIR = "workspace/design"
 SOC_WORKSPACE_SUBDIR = "workspace/soc"
@@ -171,20 +176,45 @@ VERILOG_CONTEXT_FILES = (
     "src/main/scala/vexiiriscv/soc/mico/MiCoSoc.scala",
 )
 
+AMARANTH_CONTEXT_FILES = (
+    "skills/cfu-designer/SKILL.md",
+    "skills/cfu-designer/references/acceleration-patterns.md",
+    "skills/cfu-designer/references/roofline-analysis.md",
+    "skills/cfu-designer/references/validation-flow.md",
+    "skills/cfu-designer/references/yosys-cost-flow.md",
+    "skills/cfu-designer/references/vector-rf-vpu-pattern.md",
+    "src/main/python/amaranth_cfu/AgentCfuAmaranthLib.py",
+    "src/main/python/amaranth_cfu/AgentCfuAmaranth.py",
+    "src/main/scala/vexiiriscv/soc/mico/MiCoSocParam.scala",
+    "src/main/scala/vexiiriscv/soc/mico/MiCoSoc.scala",
+)
+
 
 def normalize_hw_lang(hw_lang: str | None = None) -> str:
     value = str(hw_lang or "spinal").strip().lower()
-    if value not in ("spinal", "verilog"):
-        raise ValueError(f"unsupported hw_lang: {hw_lang!r}; expected 'spinal' or 'verilog'")
+    if value not in ("spinal", "verilog", "amaranth"):
+        raise ValueError(
+            f"unsupported hw_lang: {hw_lang!r}; expected 'spinal', 'verilog', or 'amaranth'"
+        )
     return value
 
 
 def design_source_files(hw_lang: str | None = None) -> tuple[str, ...]:
-    return VERILOG_DESIGN_SOURCE_FILES if normalize_hw_lang(hw_lang) == "verilog" else DESIGN_SOURCE_FILES
+    lang = normalize_hw_lang(hw_lang)
+    if lang == "verilog":
+        return VERILOG_DESIGN_SOURCE_FILES
+    if lang == "amaranth":
+        return AMARANTH_DESIGN_SOURCE_FILES
+    return DESIGN_SOURCE_FILES
 
 
 def default_context_files(hw_lang: str | None = None) -> tuple[str, ...]:
-    return VERILOG_CONTEXT_FILES if normalize_hw_lang(hw_lang) == "verilog" else DEFAULT_CONTEXT_FILES
+    lang = normalize_hw_lang(hw_lang)
+    if lang == "verilog":
+        return VERILOG_CONTEXT_FILES
+    if lang == "amaranth":
+        return AMARANTH_CONTEXT_FILES
+    return DEFAULT_CONTEXT_FILES
 
 PROFILE_RE = re.compile(r"(?P<name>[A-Z0-9_]+_PROFILE)\s+(?P<body>.*)")
 # Summary line printed by skills/cfu-designer/scripts/yosys_cost_report.py.

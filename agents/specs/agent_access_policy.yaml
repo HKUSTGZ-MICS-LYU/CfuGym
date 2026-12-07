@@ -48,6 +48,7 @@ read:
   - "src/main/scala/vexiiriscv/execute/cfu/**"
   - "src/main/scala/vexiiriscv/soc/cfu/**"
   - "src/main/scala/vexiiriscv/soc/mico/**"
+  - "src/main/python/amaranth_cfu/**"
   - "sw/**"
   - "benchmarks/embench-iot/src/**"
   - "benchmarks/embench-iot/support/**"
@@ -161,10 +162,11 @@ stages:
     write:
       - "agents/generated/runs/**/09_implementation/**"
       - "agents/generated/runs/**/run.yaml"
-      # Only these files may carry agent hardware design changes (SpinalHDL or Verilog mode).
+      # Only these files may carry agent hardware design changes (SpinalHDL, Verilog, or Amaranth mode).
       - "agents/generated/runs/**/workspace/design/AgentCfu.scala"
       - "agents/generated/runs/**/workspace/design/AgentCfuFiber.scala"
       - "agents/generated/runs/**/workspace/design/AgentCfuVerilog.v"
+      - "agents/generated/runs/**/workspace/design/AgentCfuAmaranth.py"
       # Agent-authored development self-tests only; never the formal conformance oracle.
       - "agents/generated/runs/**/workspace/dev_tests/**"
       # The accelerated software lives in the workload's run workspace copy.
@@ -172,7 +174,7 @@ stages:
       - "agents/generated/runs/**/workspace/*_benchmark/**"
       - "agents/generated/runs/**/workspace/*_project_profile/**"
       - "sw/tests/**"
-    commands: [git_apply_check, git_apply, cfu_check_agent, conformance_syntax, verilator_lint, yosys_lint]
+    commands: [git_apply_check, git_apply, cfu_check_agent, conformance_syntax, amaranth_emit, verilator_lint, yosys_lint]
   # Formal conformance consumes the implementation-owned oracle, C source and
   # intrinsics header; it may record metadata but cannot replace any test input.
   conformance:
@@ -180,19 +182,19 @@ stages:
       - "agents/generated/runs/**/09_implementation/conformance/result.yaml"
       - "agents/generated/runs/**/09_implementation/conformance/versions/result.yaml.*"
       - "agents/generated/runs/**/run.yaml"
-    commands: [conformance_build, dev_conformance_build, soc_sim]
+    commands: [conformance_build, dev_conformance_build, amaranth_emit, soc_sim]
   validation:
     write:
       - "agents/generated/runs/**/10_validation/**"
       - "agents/generated/runs/**/workspace/**"
       - "agents/generated/runs/**/run.yaml"
-    commands: [make_profile, project_test, embench_build, soc_generate_agent, soc_sim, verilator_lint, yosys_lint]
+    commands: [make_profile, project_test, embench_build, soc_generate_agent, soc_sim, amaranth_emit, verilator_lint, yosys_lint]
   cost:
     write:
       - "agents/generated/runs/**/11_cost/**"
       - "agents/generated/runs/**/workspace/**"
       - "agents/generated/runs/**/run.yaml"
-    commands: [cfu_generate_agent, yosys_cost, vivado_cost]
+    commands: [cfu_generate_agent, amaranth_emit, yosys_cost, vivado_cost]
   review:
     write: ["agents/generated/runs/**/12_review/**", "agents/generated/runs/**/report.md", "agents/generated/runs/**/run.yaml"]
     commands: []
@@ -266,6 +268,12 @@ commands:
   yosys_cost:
     executable: python3
     argv_prefix: [python3, skills/cfu-designer/scripts/yosys_cost_report.py]
+  amaranth_emit:
+    executable: python3
+    argv_prefix: [python3, skills/cfu-designer/scripts/emit_agent_cfu_amaranth.py]
+    required_tokens: [--src, --out]
+    required_substring: "agents/generated/runs/"
+    priority: 15
   verilator_lint:
     executable: verilator
     argv_prefix: [verilator, --lint-only]

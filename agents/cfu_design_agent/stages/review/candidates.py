@@ -18,7 +18,7 @@ RESTORE_KEYS = (
     "conformance_delivery", "conformance_tests", "implementation_design_type",
     "implementation_unimplemented", "implementation_unverified",
 )
-_SUFFIXES = {".c", ".h", ".cpp", ".hpp", ".scala", ".v", ".sv", ".S", ".mk"}
+_SUFFIXES = {".c", ".h", ".cpp", ".hpp", ".scala", ".v", ".sv", ".py", ".S", ".mk"}
 ALIASES = {"07_analysis/workload_analysis.yaml": "analysis", "08_isa/cfu_isa.yaml": "isa",
            "08_isa/cfu_isa.md": "isa", "08_isa/validation.yaml": "isa",
            "09_implementation/hw_plan.md": "implementation", "09_implementation/sw_plan.md": "implementation"}

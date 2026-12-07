@@ -21,7 +21,7 @@ def _hardware_candidate_hash(state: CfuDesignState, toolbox: RepoToolbox) -> str
     """Hash active overlay files plus the normalized ISA/configuration contract."""
     hw_lang = tools.normalize_hw_lang(state.get("hw_lang"))
     payload: dict[str, Any] = {"isa_hash": _isa_digest(state), "sources": {}}
-    if hw_lang == "verilog":
+    if hw_lang != "spinal":
         payload["hw_lang"] = hw_lang
     for path in sorted(tools.design_workspace_paths(state.get("run_root", ""), hw_lang=hw_lang).values()):
         try:

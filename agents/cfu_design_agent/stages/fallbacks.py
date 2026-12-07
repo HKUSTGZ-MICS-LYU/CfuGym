@@ -41,13 +41,22 @@ def deterministic_roofline_analysis(spec: dict) -> dict[str, Any]:
 
 
 def deterministic_hardware_plan(task: str, contract: str, *, hw_lang: str = "spinal") -> str:
-    if str(hw_lang or "spinal").strip().lower() == "verilog":
+    lang = str(hw_lang or "spinal").strip().lower()
+    if lang == "verilog":
         return (
             "No LLM hardware patch was generated. Hardware plan (Verilog mode):\n"
             "1. Implement the datapath in the run workspace copy of AgentCfuVerilog.v (cmd_function_id/cmd_funct7 decode, response handshake, local RF/FSM, and CfuLsu ports).\n"
             "2. Keep the AgentCfuVerilog module name, parameters, and port list unchanged; do not edit any Scala repository source.\n"
             "3. Choose memory/datapath dimensions via the ISA contract (forwarded to AgentCfuVerilog parameters by AgentCfuVerilogHost).\n"
             "4. The run generates MiCoSoc.v into workspace/soc and runs Verilator + Yosys lint before any software is written."
+        )
+    if lang == "amaranth":
+        return (
+            "No LLM hardware patch was generated. Hardware plan (Amaranth mode):\n"
+            "1. Implement the datapath in the run workspace copy of AgentCfuAmaranth.py using CFU-Playground-style InstructionBase/Cfu classes from AgentCfuAmaranthLib (with CfuLsu on self.lsu when memory access is needed).\n"
+            "2. Keep the make_cfu(params=None) entry point; do not edit AgentCfuAmaranthLib.py, AgentCfuVerilog.v, or any Scala repository source.\n"
+            "3. Choose memory/datapath dimensions via the ISA contract (forwarded to CfuParameters and AgentCfuVerilogHost).\n"
+            "4. The run emits AgentCfuVerilog.v via emit_agent_cfu_amaranth.py, generates MiCoSoc.v into workspace/soc, and runs Verilator + Yosys lint before any software is written."
         )
     return (
         "No LLM hardware patch was generated. Hardware plan:\n"
