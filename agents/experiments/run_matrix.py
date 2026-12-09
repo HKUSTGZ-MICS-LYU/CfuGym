@@ -78,6 +78,18 @@ directory to the child PATH in which ``sbt`` is a wrapper that holds an exclusiv
 calls are serialized.  The lock file is shared across harness invocations by
 default so two batches cannot collide either.
 
+``--hw-langs`` schedules the AgentCfu hardware language as a first-class
+dimension (``spinal,verilog,amaranth``): every language becomes its own cell and
+its own run-name token (``hw-<lang>``, so ``--only=-hw-verilog`` selects one
+arm), and the harness renders ``--hw-lang`` itself.  ``--hw-lang`` is therefore
+rejected after ``--``, and the language schedule of an existing ``--exp-id``
+cannot change (use a new id).  Omitting ``--hw-langs`` schedules no language
+dimension and keeps canonical run names.  Collection records the scheduled and
+observed language plus the ``--loop`` round ledger
+(``12_review/optimization_rounds.yaml``); aggregation never pools languages, and
+``results/summary.md`` gains a hardware-language comparison and a loop-round
+section when the data exists.
+
 Usage (see --help for everything; args after a bare ``--`` are forwarded
 verbatim to agents/run_cfu_agent.py):
 

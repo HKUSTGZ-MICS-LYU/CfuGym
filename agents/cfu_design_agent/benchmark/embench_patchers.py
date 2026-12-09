@@ -458,15 +458,396 @@ class TarfindSetupPatcher(BenchmarkPatcher):
         ])
 
 
+class Crc32SetupPatcher(BenchmarkPatcher):
+    """Move rand_beebs() input generation out of the timed CRC32 body."""
+
+    patch_id = "crc32_setup_isolation"
+    benchmark = "crc32"
+
+    def apply(self, sources: dict[str, str]) -> BenchmarkPatchResult:
+        filename = "crc_32.c"
+        text = sources.get(filename)
+        if text is None:
+            return BenchmarkPatchResult(dict(sources))
+        pseudo_old = (
+            "DWORD\n"
+            "crc32pseudo ()\n"
+            "{\n"
+            "  int i;\n"
+            "  register DWORD oldcrc32;\n"
+            "\n"
+            "  oldcrc32 = 0xFFFFFFFF;\n"
+            "\n"
+            "  for (i = 0; i < 1024; ++i)\n"
+            "    {\n"
+            "      oldcrc32 = UPDC32 (rand_beebs (), oldcrc32);\n"
+            "    }\n"
+            "\n"
+            "  return ~oldcrc32;\n"
+            "}\n"
+            "\n"
+            "void\n"
+            "initialise_benchmark (void)\n"
+            "{\n"
+            "}"
+        )
+        pseudo_new = (
+            "static BYTE crc32_input_buf[1024];\n"
+            "\n"
+            "DWORD\n"
+            "crc32buf (const BYTE *buf, int len)\n"
+            "{\n"
+            "  int i;\n"
+            "  register DWORD oldcrc32;\n"
+            "\n"
+            "  oldcrc32 = 0xFFFFFFFF;\n"
+            "\n"
+            "  for (i = 0; i < len; ++i)\n"
+            "    {\n"
+            "      oldcrc32 = UPDC32 (buf[i], oldcrc32);\n"
+            "    }\n"
+            "\n"
+            "  return ~oldcrc32;\n"
+            "}\n"
+            "\n"
+            "DWORD\n"
+            "crc32pseudo ()\n"
+            "{\n"
+            "  return crc32buf (crc32_input_buf, 1024);\n"
+            "}\n"
+            "\n"
+            "void\n"
+            "initialise_benchmark (void)\n"
+            "{\n"
+            "  int i;\n"
+            "\n"
+            "  srand_beebs (0);\n"
+            "  for (i = 0; i < 1024; ++i)\n"
+            "    {\n"
+            "      crc32_input_buf[i] = (BYTE) rand_beebs ();\n"
+            "    }\n"
+            "}"
+        )
+        body_old = (
+            "\tsrand_beebs (0);\n"
+            "\tr = crc32pseudo ();"
+        )
+        body_new = "\tr = crc32pseudo ();"
+        if pseudo_old not in text or body_old not in text:
+            return BenchmarkPatchResult(dict(sources))
+        updated = _replace_once(_replace_once(text, pseudo_old, pseudo_new), body_old, body_new)
+        result = dict(sources)
+        result[filename] = updated
+        return BenchmarkPatchResult(result, notes=[
+            "crc32_setup_isolation: moved srand_beebs/rand_beebs input generation into initialise_benchmark() "
+            "and routed crc32pseudo() through crc32buf(crc32_input_buf, 1024)"
+        ])
+
+
+class XgboostVerifyPatcher(BenchmarkPatcher):
+    """Fix upstream xgboost verify_benchmark() vacuous pass under GLOBAL_SCALE_FACTOR=1."""
+
+    patch_id = "xgboost_verify_exact"
+    benchmark = "xgboost"
+
+    def apply(self, sources: dict[str, str]) -> BenchmarkPatchResult:
+        filename = "testbench.c"
+        text = sources.get(filename)
+        if text is None:
+            return BenchmarkPatchResult(dict(sources))
+        body_old = (
+            "static int __attribute__((noinline))\n"
+            "benchmark_body(unsigned int lsf, unsigned int gsf)\n"
+            "{\n"
+            "    // Run inference with all samples specified in xgboost.c\n"
+            "    {\n"
+            "        size_t correct = 0;\n"
+            "\tfor (unsigned int lsf_cnt = 0; lsf_cnt < lsf; lsf_cnt++)\n"
+            "\t  for (unsigned int gsf_cnt = 0; gsf_cnt < gsf; gsf_cnt++)\n"
+            "\t    {\n"
+            "\t      for (volatile size_t i = 0; i < SAMPLES_IN_FILE; i++)\n"
+            "\t\t{\n"
+            "\t\t  uint8_t predicted = predict(X_test[i]);\n"
+            "\t\t  uint8_t label = Y_test[i];\n"
+            "\t\t  if (predicted == label)\n"
+            "                    correct++;\n"
+            "\t\t}\n"
+            "\t    }\n"
+            "        return correct;\n"
+            "    }\n"
+            "}\n"
+            "\n"
+            "void initialise_benchmark(void)\n"
+            "{\n"
+            "}\n"
+            "\n"
+            "// r is the number of errors therefore if r = 0 then output a 1 for correct\n"
+            "\n"
+            "int verify_benchmark(int r)\n"
+            "{\n"
+            "    return r >= SAMPLES_IN_FILE * (LOCAL_SCALE_FACTOR, GLOBAL_SCALE_FACTOR / 12);\n"
+            "}"
+        )
+        body_new = (
+            "static uint8_t xgboost_predictions[SAMPLES_IN_FILE];\n"
+            "\n"
+            "static int __attribute__((noinline))\n"
+            "benchmark_body(unsigned int lsf, unsigned int gsf)\n"
+            "{\n"
+            "    // Run inference with all samples specified in xgboost.c\n"
+            "    {\n"
+            "        size_t correct = 0;\n"
+            "\tfor (unsigned int lsf_cnt = 0; lsf_cnt < lsf; lsf_cnt++)\n"
+            "\t  for (unsigned int gsf_cnt = 0; gsf_cnt < gsf; gsf_cnt++)\n"
+            "\t    {\n"
+            "\t      for (volatile size_t i = 0; i < SAMPLES_IN_FILE; i++)\n"
+            "\t\t{\n"
+            "\t\t  uint8_t predicted = predict(X_test[i]);\n"
+            "\t\t  uint8_t label = Y_test[i];\n"
+            "\t\t  xgboost_predictions[i] = predicted;\n"
+            "\t\t  if (predicted == label)\n"
+            "                    correct++;\n"
+            "\t\t}\n"
+            "\t    }\n"
+            "        return correct;\n"
+            "    }\n"
+            "}\n"
+            "\n"
+            "void initialise_benchmark(void)\n"
+            "{\n"
+            "  for (size_t i = 0; i < SAMPLES_IN_FILE; i++)\n"
+            "    xgboost_predictions[i] = 0xFF;\n"
+            "}\n"
+            "\n"
+            "int verify_benchmark(int r)\n"
+            "{\n"
+            "    uint32_t h = 2166136261u;\n"
+            "    for (size_t i = 0; i < SAMPLES_IN_FILE; i++)\n"
+            "      h = (h ^ xgboost_predictions[i]) * 16777619u;\n"
+            "    return r == (int)(126u * LOCAL_SCALE_FACTOR * GLOBAL_SCALE_FACTOR)\n"
+            "        && h == 0x41305b36u;\n"
+            "}"
+        )
+        if body_old not in text:
+            return BenchmarkPatchResult(dict(sources))
+        result = dict(sources)
+        result[filename] = _replace_once(text, body_old, body_new)
+        return BenchmarkPatchResult(result, notes=[
+            "xgboost_verify_exact: replaced vacuous GLOBAL_SCALE_FACTOR/12 verify threshold "
+            "with exact correct-count (126) and 128-sample prediction digest check"
+        ])
+
+
+class WikisortSetupPatcher(BenchmarkPatcher):
+    """Move 9-case PRNG array generation into initialise_benchmark() and verify all 9 sorted cases."""
+
+    patch_id = "wikisort_setup_isolation"
+    benchmark = "wikisort"
+
+    def apply(self, sources: dict[str, str]) -> BenchmarkPatchResult:
+        filename = "libwikisort.c"
+        text = sources.get(filename)
+        if text is None:
+            return BenchmarkPatchResult(dict(sources))
+        array_old = "const long max_size = 400;\nTest array1[400];"
+        array_new = (
+            "const long max_size = 400;\n"
+            "Test array1[400];\n"
+            "static Test wikisort_inputs[9][400];\n"
+            "static Test wikisort_work[9][400];"
+        )
+        verify_old = "  return 0 == memcmp (array1, exp, max_size * sizeof (array1[0]));\n}"
+        verify_new = (
+            "  for (long tc = 0; tc < 9; tc++)\n"
+            "    {\n"
+            "      unsigned char seen[400];\n"
+            "      memset (seen, 0, sizeof (seen));\n"
+            "      for (long i = 0; i < max_size; i++)\n"
+            "        {\n"
+            "          long idx = wikisort_work[tc][i].index;\n"
+            "          if (idx < 0 || idx >= max_size || seen[idx])\n"
+            "            return 0;\n"
+            "          seen[idx] = 1;\n"
+            "          if (wikisort_work[tc][i].value != wikisort_inputs[tc][idx].value)\n"
+            "            return 0;\n"
+            "          if (i > 0)\n"
+            "            {\n"
+            "              Test prev = wikisort_work[tc][i - 1];\n"
+            "              Test cur = wikisort_work[tc][i];\n"
+            "              if (prev.value > cur.value\n"
+            "                  || (prev.value == cur.value && prev.index >= cur.index))\n"
+            "                return 0;\n"
+            "            }\n"
+            "        }\n"
+            "    }\n"
+            "  return 0 == memcmp (wikisort_work[8], exp, max_size * sizeof (wikisort_work[8][0]));\n"
+            "}"
+        )
+        init_body_old = (
+            "void\n"
+            "initialise_benchmark (void)\n"
+            "{\n"
+            "}\n"
+            "\n"
+            "\n"
+            "static int  benchmark_body(unsigned int lsf, unsigned int gsf);\n"
+            "\n"
+            "void\n"
+            "warm_caches (int  heat)\n"
+            "{\n"
+            "  int  res = benchmark_body (1, heat);\n"
+            "\n"
+            "  return;\n"
+            "}\n"
+            "\n"
+            "\n"
+            "int\n"
+            "benchmark (void)\n"
+            "{\n"
+            "  return benchmark_body (LOCAL_SCALE_FACTOR, GLOBAL_SCALE_FACTOR);\n"
+            "}\n"
+            "\n"
+            "\n"
+            "static int __attribute__ ((noinline))\n"
+            "benchmark_body(unsigned int lsf, unsigned int gsf)\n"
+            "{\n"
+            "  long total, index, test_case;\n"
+            "  Comparison compare = TestCompare;\n"
+            "\n"
+            "  TestCasePtr test_cases[9] =\n"
+            "  {\n"
+            "  &TestingPathological,\n"
+            "      &TestingRandom,\n"
+            "      &TestingMostlyDescending,\n"
+            "      &TestingMostlyAscending,\n"
+            "      &TestingAscending,\n"
+            "      &TestingDescending,\n"
+            "      &TestingEqual, &TestingJittered, &TestingMostlyEqual};\n"
+            "\n"
+            "  int i;\n"
+            "\n"
+            "  for (unsigned int lsf_cnt = 0; lsf_cnt < lsf; lsf_cnt++)\n"
+            "    for (unsigned int gsf_cnt = 0; gsf_cnt < gsf; gsf_cnt++)\n"
+            "      {\n"
+            "\t/* initialize the random-number generator. */\n"
+            "\t/* The original code used srand here, we use a value that will fit in\n"
+            "\t   a 16-bit unsigned int. */\n"
+            "\tsrand_beebs (0);\n"
+            "\t/*srand(10141985); *//* in case you want the same random numbers */\n"
+            "\n"
+            "\ttotal = max_size;\n"
+            "\tfor (test_case = 0; test_case < 9; test_case++)\n"
+            "\t  {\n"
+            "\n"
+            "\t    for (index = 0; index < total; index++)\n"
+            "\t      {\n"
+            "\t\tTest item;\n"
+            "\n"
+            "\t\titem.value = test_cases[test_case] (index, total);\n"
+            "\t\titem.index = index;\n"
+            "\n"
+            "\t\tarray1[index] = item;\n"
+            "\t      }\n"
+            "\n"
+            "\t    WikiSort (array1, total, compare);\n"
+            "\t  }\n"
+            "      }\n"
+            "\n"
+            "  return 0;\n"
+            "}"
+        )
+        init_body_new = (
+            "void\n"
+            "initialise_benchmark (void)\n"
+            "{\n"
+            "  TestCasePtr test_cases[9] =\n"
+            "  {\n"
+            "    &TestingPathological,\n"
+            "    &TestingRandom,\n"
+            "    &TestingMostlyDescending,\n"
+            "    &TestingMostlyAscending,\n"
+            "    &TestingAscending,\n"
+            "    &TestingDescending,\n"
+            "    &TestingEqual, &TestingJittered, &TestingMostlyEqual\n"
+            "  };\n"
+            "  srand_beebs (0);\n"
+            "  for (long test_case = 0; test_case < 9; test_case++)\n"
+            "    {\n"
+            "      for (long index = 0; index < max_size; index++)\n"
+            "        {\n"
+            "          Test item;\n"
+            "          item.value = test_cases[test_case] (index, max_size);\n"
+            "          item.index = index;\n"
+            "          wikisort_inputs[test_case][index] = item;\n"
+            "        }\n"
+            "    }\n"
+            "  memcpy (wikisort_work, wikisort_inputs, sizeof (wikisort_work));\n"
+            "}\n"
+            "\n"
+            "\n"
+            "static int  benchmark_body(unsigned int lsf, unsigned int gsf);\n"
+            "\n"
+            "void\n"
+            "warm_caches (int  heat)\n"
+            "{\n"
+            "  int  res = benchmark_body (1, heat);\n"
+            "\n"
+            "  return;\n"
+            "}\n"
+            "\n"
+            "\n"
+            "int\n"
+            "benchmark (void)\n"
+            "{\n"
+            "  return benchmark_body (LOCAL_SCALE_FACTOR, GLOBAL_SCALE_FACTOR);\n"
+            "}\n"
+            "\n"
+            "\n"
+            "static int __attribute__ ((noinline))\n"
+            "benchmark_body(unsigned int lsf, unsigned int gsf)\n"
+            "{\n"
+            "  long total = max_size, test_case;\n"
+            "  Comparison compare = TestCompare;\n"
+            "\n"
+            "  for (unsigned int lsf_cnt = 0; lsf_cnt < lsf; lsf_cnt++)\n"
+            "    for (unsigned int gsf_cnt = 0; gsf_cnt < gsf; gsf_cnt++)\n"
+            "      {\n"
+            "\tif (lsf_cnt > 0 || gsf_cnt > 0)\n"
+            "\t  memcpy (wikisort_work, wikisort_inputs, sizeof (wikisort_work));\n"
+            "\tfor (test_case = 0; test_case < 9; test_case++)\n"
+            "\t  WikiSort (wikisort_work[test_case], total, compare);\n"
+            "      }\n"
+            "\n"
+            "  return 0;\n"
+            "}"
+        )
+        if array_old not in text or verify_old not in text or init_body_old not in text:
+            return BenchmarkPatchResult(dict(sources))
+        updated = _replace_once(
+            _replace_once(_replace_once(text, array_old, array_new), verify_old, verify_new),
+            init_body_old,
+            init_body_new,
+        )
+        result = dict(sources)
+        result[filename] = updated
+        return BenchmarkPatchResult(result, notes=[
+            "wikisort_setup_isolation: moved 9-case PRNG input generation into initialise_benchmark() "
+            "and extended verify_benchmark() to verify stable sorted bijection across all 9 cases"
+        ])
+
+
 PATCHERS: tuple[BenchmarkPatcher, ...] = (
     LocalScaleFactorPatcher(),
     StatemateSymbolPatcher(),
     HuffbenchPatcher(),
+    Crc32SetupPatcher(),
     MatmultIntSetupPatcher(),
     Md5sumSetupPatcher(),
     NettleSha256SetupPatcher(),
     UdSetupPatcher(),
     TarfindSetupPatcher(),
+    XgboostVerifyPatcher(),
+    WikisortSetupPatcher(),
 )
 
 

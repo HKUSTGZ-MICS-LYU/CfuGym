@@ -25,6 +25,19 @@ class AnswerParsingTest(unittest.TestCase):
 
     def test_a_fenced_json_body_is_tolerated(self) -> None:
         self.assertEqual(parsing.parse_yaml_mapping('```json\n{"a": 1}\n```'), {"a": 1})
+        self.assertEqual(parsing.parse_yaml_mapping('Preamble\n```\n{"a": 2}\n```\n'), {"a": 2})
+
+    def test_prose_preamble_before_unfenced_json_object_is_tolerated(self) -> None:
+        text = (
+            "Looking at {{run-dir}} and example {\"note\": \"old\"}:\n"
+            "- Performance: 37959 -> 634 cycles\n\n"
+            '{"continue": true, "target": "implement", "hypothesis": {"change": "pipeline"}}'
+        )
+        parsed = parsing.parse_yaml_mapping(text)
+        self.assertEqual(
+            parsed,
+            {"continue": True, "target": "implement", "hypothesis": {"change": "pipeline"}},
+        )
 
     def test_invalid_yaml_is_not_silently_reinterpreted(self) -> None:
         # A sequence/mapping indentation clash is the model's error to fix; the

@@ -39,6 +39,12 @@ Metadata records ``ablation_scheme='isa-visibility-devconf-ir-v3'`` and layer
 controls. Use a NEW unique experiment ID: v3 schema must not resume into or
 mix with old v2 batches. Old batches remain available via ``--aggregate-only``.
 
+``--hw-langs`` adds the hardware-language dimension on top of the ladder
+(``spinal,verilog,amaranth``): one cell and one run-name token (``hw-<lang>``)
+per language, ``--hw-lang`` rendered by the harness and rejected after ``--``.
+The language schedule of an existing ``--exp-id`` cannot change. Omit it to
+keep canonical single-language run names.
+
 Generic command (set the variables to configuration names / benchmark list):
 
     EXP_ID="<new-unique-v3-experiment-id>"

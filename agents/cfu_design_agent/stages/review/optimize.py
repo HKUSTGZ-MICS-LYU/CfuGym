@@ -43,7 +43,10 @@ def _snapshot_candidate(state: CfuDesignState, entry: dict) -> dict:
                  "workload_spec": state.get("workload_spec", {}),
                  "files": records, "gates": state.get("gates", {}),
                  "restore_state": {key: state[key] for key in candidates.RESTORE_KEYS if key in state},
-                 "aliases": candidates.snapshot_aliases(state, toolbox, artifacts, prefix)}
+                 "delivery_state": {key: state[key] for key in candidates.DELIVERY_STATE_KEYS if key in state},
+                 "aliases": candidates.snapshot_aliases(state, toolbox, artifacts, prefix),
+                 "delivery_aliases": candidates.snapshot_delivery_aliases(state, toolbox, artifacts, prefix),
+                 "compiled_products": candidates.snapshot_compiled_products(state, artifacts, prefix)}
     ref = artifacts.write_yaml("review", f"{prefix}/candidate.yaml", candidate)
     return {"round": entry["round"], "manifest": ref["immutable_path"], "sha256": ref["sha256"], "files": records}
 
@@ -91,6 +94,51 @@ def _planner_step(state, client, tools_enabled, prompt, fallback, label):
         fallback,
         response_format={"type": "json_object"},
     )
+
+
+def _parse_or_retry_decision(
+    state: CfuDesignState,
+    result: Any,
+    raw_output: str,
+    *,
+    label: str,
+    fallback: str,
+    planner_outputs: list[str],
+    allowed_targets: list[str],
+) -> tuple[dict[str, Any] | None, str]:
+    """Parse a planner answer; on an unparseable LLM reply, ask once for raw JSON."""
+    parsed = parsing.parse_yaml_mapping(result.text)
+    if isinstance(parsed, dict) or not result.used_llm:
+        return (parsed if isinstance(parsed, dict) else None), raw_output
+    prior = str(result.text or "").strip()
+    if len(prior) > 4000:
+        prior = prior[-4000:]
+    repair_prompt = (
+        "Your previous optimization decision could not be parsed as a JSON object.\n"
+        f"Previous reply:\n{prior}\n\n"
+        "Convert your decision into ONE valid JSON object ONLY (no prose, no markdown fences) "
+        f"with keys: continue (boolean), target ({' or '.join(allowed_targets)}), "
+        "focus ('performance' or 'cost'), parent_round (integer), reason (string), "
+        "and hypothesis (object when continue is true)."
+    )
+    try:
+        retry, retry_raw = llm_step._complete_llm(
+            state,
+            "optimize",
+            f"{label}_format_retry",
+            SYSTEM_PROMPT,
+            repair_prompt,
+            fallback,
+            response_format={"type": "json_object"},
+        )
+    except Exception:  # noqa: BLE001 - retry failure falls back cleanly to stopping
+        return None, raw_output
+    if retry_raw:
+        planner_outputs.append(retry_raw)
+    if not retry.used_llm:
+        return None, retry_raw or raw_output
+    reparsed = parsing.parse_yaml_mapping(retry.text)
+    return (reparsed if isinstance(reparsed, dict) else None), (retry_raw or raw_output)
 
 
 def _choose_optimization(
@@ -170,7 +218,18 @@ def _choose_optimization(
             "source": "fallback",
             "reason": f"the optimization router failed: {exc}",
         }, ""
-    parsed = parsing.parse_yaml_mapping(result.text)
+    allowed = [name for name in OPTIMIZATION_TARGETS
+               if name != "extend_isa" or state.get("isa_contract", True)]
+    planner_outputs = [raw_output] if raw_output else []
+    parsed, raw_output = _parse_or_retry_decision(
+        state,
+        result,
+        raw_output,
+        label="optimize",
+        fallback=fallback,
+        planner_outputs=planner_outputs,
+        allowed_targets=allowed,
+    )
     if not result.used_llm or not isinstance(parsed, dict):
         # A fallback answer or unparseable text is not a model decision to spend
         # the remaining budget, so the loop stops and says why.
@@ -183,7 +242,6 @@ def _choose_optimization(
                 else "the optimization router did not return a usable decision"
             ),
         }, raw_output
-    planner_outputs = [raw_output] if raw_output else []
     reconsidered = False
     if not parsing._as_bool(parsed.get("continue")) and state.get("loop_policy", "explore") == "explore":
         # A stop is a recommendation, not proof that the design space is exhausted.
@@ -219,7 +277,15 @@ def _choose_optimization(
             )
             if second_raw:
                 planner_outputs.append(second_raw)
-            revised = parsing.parse_yaml_mapping(second.text)
+            revised, second_raw = _parse_or_retry_decision(
+                state,
+                second,
+                second_raw,
+                label="optimize_reconsider",
+                fallback=fallback,
+                planner_outputs=planner_outputs,
+                allowed_targets=allowed,
+            )
             if second.used_llm and isinstance(revised, dict):
                 parsed = revised
                 raw_output = second_raw
@@ -235,8 +301,6 @@ def _choose_optimization(
     if parsing._as_bool(parsed.get("continue")):
         # --no-isa-contract removes extend_isa from the design space: with no
         # contract to extend, only the implementation round remains.
-        allowed = [name for name in OPTIMIZATION_TARGETS
-                   if name != "extend_isa" or state.get("isa_contract", True)]
         if target in allowed and reason:
             current_round = int(rounds[-1]["round"]) if rounds else 0
             incumbent = (state.get("best_candidate") or {}).get("round", current_round)

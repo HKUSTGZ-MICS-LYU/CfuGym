@@ -53,6 +53,8 @@ class PatchPipelineTest(unittest.TestCase):
                 self.assertTrue(first.patches)
                 ids = [patch["id"] for patch in first.patches]
                 expected_ids = {"local_scale_factor"}
+                if name == "crc32":
+                    expected_ids.add("crc32_setup_isolation")
                 if name == "statemate":
                     expected_ids.add("statemate_link_symbol")
                 if name == "huffbench":
@@ -394,11 +396,14 @@ class SetupIsolationPatchersTest(unittest.TestCase):
     def test_embench_setup_patchers_apply_and_compile_natively(self) -> None:
         compiler = shutil.which("gcc")
         cases = (
+            ("crc32", "crc32_setup_isolation"),
             ("matmult-int", "matmult_int_setup_isolation"),
             ("md5sum", "md5sum_setup_isolation"),
             ("nettle-sha256", "nettle_sha256_setup_isolation"),
             ("ud", "ud_setup_isolation"),
             ("tarfind", "tarfind_setup_isolation"),
+            ("xgboost", "xgboost_verify_exact"),
+            ("wikisort", "wikisort_setup_isolation"),
         )
         for name, patch_id in cases:
             with self.subTest(benchmark=name):
@@ -478,6 +483,98 @@ class SetupIsolationPatchersTest(unittest.TestCase):
                     self.assertEqual(built.returncode, 0, built.stdout + built.stderr)
                     ran = subprocess.run([str(root / "bench")], capture_output=True, text=True, timeout=10, check=False)
                     self.assertEqual(ran.returncode, 0, f"{name} verify_benchmark failed")
+
+    def test_crc32_setup_isolation_removes_prng_from_timed_body(self) -> None:
+        patched = patchers.apply_benchmark_patches("crc32", _sources("crc32"))
+        src = patched.sources["crc_32.c"]
+        parsed = integrity._parse(src)
+        by_name = {obj.name: src[obj.start:obj.end] for obj in parsed.objects if obj.body is not None}
+        self.assertIn("crc32buf", by_name)
+        for fn in ("crc32buf", "crc32pseudo", "benchmark_body"):
+            self.assertNotIn("rand_beebs", by_name[fn])
+            self.assertNotIn("srand_beebs", by_name[fn])
+        self.assertIn("srand_beebs", by_name["initialise_benchmark"])
+        self.assertIn("rand_beebs", by_name["initialise_benchmark"])
+
+    def test_xgboost_verify_rejects_wrong_predictions(self) -> None:
+        compiler = shutil.which("gcc")
+        if not compiler:
+            self.skipTest("native GCC not installed")
+        patched = patchers.apply_benchmark_patches("xgboost", _sources("xgboost"))
+        broken_xgb = _replace_body(patched.sources["xgboost.c"], "predict", "return 0;")
+        with tempfile.TemporaryDirectory(prefix="xgboost-bad-verify-") as tmp:
+            root = Path(tmp)
+            support = root / "support"
+            support.mkdir()
+            for fname in ("support.h", "beebsc.h", "beebsc.c"):
+                shutil.copyfile(REPO_ROOT / embench.EMBENCH_ROOT / "support" / fname, support / fname)
+            shutil.copyfile(REPO_ROOT / embench.EMBENCH_ROOT / "src/xgboost/xgboost.h", root / "xgboost.h")
+            (root / "testbench.c").write_text(patched.sources["testbench.c"])
+            (root / "xgboost.c").write_text(broken_xgb)
+            driver = root / "driver.c"
+            driver.write_text(
+                '#include "support.h"\n'
+                'int main(void) {\n'
+                '  initialise_benchmark();\n'
+                '  int r = benchmark();\n'
+                '  return verify_benchmark(r) ? 0 : 1;\n'
+                '}\n'
+            )
+            built = subprocess.run(
+                [compiler, "-std=gnu11", "-O2", "-DGLOBAL_SCALE_FACTOR=1",
+                 "-I" + str(support), "-I" + str(root),
+                 str(root / "testbench.c"), str(root / "xgboost.c"),
+                 str(support / "beebsc.c"), str(driver), "-o", str(root / "bench")],
+                capture_output=True, text=True, timeout=20, check=False,
+            )
+            self.assertEqual(built.returncode, 0, built.stdout + built.stderr)
+            ran = subprocess.run([str(root / "bench")], capture_output=True, text=True, timeout=10, check=False)
+            self.assertNotEqual(ran.returncode, 0, "wrong xgboost predictions must fail verify_benchmark")
+
+    def test_wikisort_setup_isolation_removes_prng_and_verifies_all_cases(self) -> None:
+        patched = patchers.apply_benchmark_patches("wikisort", _sources("wikisort"))
+        src = patched.sources["libwikisort.c"]
+        parsed = integrity._parse(src)
+        by_name = {obj.name: src[obj.start:obj.end] for obj in parsed.objects if obj.body is not None}
+        self.assertNotIn("rand_beebs", by_name["benchmark_body"])
+        self.assertNotIn("srand_beebs", by_name["benchmark_body"])
+        self.assertIn("srand_beebs", by_name["initialise_benchmark"])
+        compiler = shutil.which("gcc")
+        if not compiler:
+            return
+        # Skipping sort on test_case 0 alone must now fail verify_benchmark.
+        broken = src.replace(
+            "WikiSort (wikisort_work[test_case], total, compare);",
+            "if (test_case > 0) WikiSort (wikisort_work[test_case], total, compare);",
+            1,
+        )
+        self.assertNotEqual(broken, src)
+        with tempfile.TemporaryDirectory(prefix="wikisort-bad-verify-") as tmp:
+            root = Path(tmp)
+            support = root / "support"
+            support.mkdir()
+            for fname in ("support.h", "beebsc.h", "beebsc.c"):
+                shutil.copyfile(REPO_ROOT / embench.EMBENCH_ROOT / "support" / fname, support / fname)
+            (root / "libwikisort.c").write_text(broken)
+            driver = root / "driver.c"
+            driver.write_text(
+                '#include "support.h"\n'
+                'int main(void) {\n'
+                '  initialise_benchmark();\n'
+                '  int r = benchmark();\n'
+                '  return verify_benchmark(r) ? 0 : 1;\n'
+                '}\n'
+            )
+            built = subprocess.run(
+                [compiler, "-std=gnu11", "-O2", "-DGLOBAL_SCALE_FACTOR=1",
+                 "-I" + str(support), "-I" + str(root),
+                 str(root / "libwikisort.c"), str(support / "beebsc.c"), str(driver),
+                 "-lm", "-o", str(root / "bench")],
+                capture_output=True, text=True, timeout=20, check=False,
+            )
+            self.assertEqual(built.returncode, 0, built.stdout + built.stderr)
+            ran = subprocess.run([str(root / "bench")], capture_output=True, text=True, timeout=10, check=False)
+            self.assertNotEqual(ran.returncode, 0, "unsorted case 0 must fail wikisort verify_benchmark")
 
     def test_build_command_disables_no_inline_for_reference_and_cfu(self) -> None:
         ref_cmd = embench.build_command("agents/generated/runs/r1", "ntt", "reference")

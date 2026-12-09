@@ -299,7 +299,14 @@ def render_report(state: CfuDesignState) -> str:
             f"- mode: --loop, {len(rounds)} recorded result(s), best round "
             f"{best_index}, final round {final_index}"
         )
-        if (
+        restored_delivery = ((state.get("gates") or {}).get("review") or {}).get("restored_delivery")
+        if restored_delivery is not None:
+            lines.append(
+                f"- Delivered validated incumbent round {restored_delivery}: restored its verified "
+                "sources, compiled products, validation and cost artifacts into the workspace "
+                "(the ledger below retains all attempted rounds)."
+            )
+        elif (
             best_index is not None
             and final_index is not None
             and best_index != final_index
@@ -335,10 +342,17 @@ def render_report(state: CfuDesignState) -> str:
         lines.append("")
     candidate = state.get("best_candidate") or {}
     if candidate and state.get("implementation_design_type") != "draft":
+        restored_delivery = ((state.get("gates") or {}).get("review") or {}).get("restored_delivery")
+        note = (
+            "- Verified source inputs, compiled products, validation and cost artifacts for this round "
+            "were restored into the workspace for final delivery."
+            if restored_delivery is not None and restored_delivery == candidate.get("round")
+            else "- These are immutable validated source inputs, not a claim that the final workspace/binaries were restored."
+        )
         lines.extend(["## Selected Validated Candidate",
                       f"- delivered source round: {candidate.get('round')}",
                       f"- manifest (ISA, source hashes and validation evidence): {candidate.get('manifest')}",
-                      "- These are immutable validated source inputs, not a claim that the final workspace/binaries were restored.", ""])
+                      note, ""])
     lines.append("## Normalized WorkloadSpec")
     lines.append("```yaml")
     lines.append(state.get("spec_text", "").strip())

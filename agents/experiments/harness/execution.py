@@ -34,7 +34,9 @@ def agent_script_args(
     profile_cache: str,
     ablation_flags=(),
     agent_args=(),
+    hw_lang: str = "",
 ) -> list[str]:
+    lang = naming.normalize_hw_lang(hw_lang)
     return [
         "agents/run_cfu_agent.py",
         "--embench", str(benchmark),
@@ -44,6 +46,10 @@ def agent_script_args(
         "--visibility", str(visibility),
         "--profile-cache", str(profile_cache),
         *list(ablation_flags or ()),
+        # The harness owns the language dimension, so it is rendered here and
+        # rejected in the ``--`` passthrough. It precedes the forwarded tail so
+        # that tail stays the last argv elements.
+        *(["--hw-lang", lang] if lang else []),
         *list(agent_args or ()),
     ]
 
@@ -60,10 +66,11 @@ def build_argv(
     profile_cache: str,
     ablation_flags=(),
     agent_args=(),
+    hw_lang: str = "",
 ) -> list[str]:
     python_cmd = shlex.split(python) + agent_script_args(
         config_name, benchmark, run_name, max_iters,
-        visibility, profile_cache, ablation_flags, agent_args,
+        visibility, profile_cache, ablation_flags, agent_args, hw_lang,
     )
     return locking.launcher_argv(python_cmd, conda_env, shim_dir)
 
@@ -157,6 +164,7 @@ def execute_one(job: dict, opts, exp_dir: Path, configs: dict, shim_dir: Path | 
             opts.max_iters, layers.job_visibility(job, opts.visibility), opts.profile_cache,
             layers.job_run_flags(job),
             getattr(opts, "agent_forward", ()),
+            job.get("hw_lang", ""),
         )
         (run_dir / "cmd.txt").write_text(shlex.join(argv) + "\n")
 

@@ -172,6 +172,28 @@ def cell_metrics(records: list[dict], bootstrap_iters: int = 10000) -> dict:
         row[f"{field}_samples"] = len(values)
         for stat, value in _statistics(values).items():
             row[f"{field}_{stat}"] = value
+    # --loop ledger statistics: per-round measured values, NOT final-candidate
+    # performance.  Rounds of different measurement protocols are never pooled.
+    loop_records = [r for r in records if r.get("loop_ledger")]
+    loop_protocols = sorted({str(r.get("measurement_protocol") or "legacy") for r in loop_records})
+    loop_mixed = len(loop_protocols) > 1
+    row.update({
+        "loop_runs": len(loop_records),
+        "loop_rounds_measured_mean": _mean([r.get("loop_rounds_measured") for r in loop_records]),
+        "loop_first_speedup_x100_median": None if loop_mixed else _median(
+            [r.get("loop_first_speedup_x100") for r in loop_records]),
+        "loop_best_speedup_x100_median": None if loop_mixed else _median(
+            [r.get("loop_best_speedup_x100") for r in loop_records]),
+        "loop_gain_speedup_x100_median": None if loop_mixed else _median(
+            [r.get("loop_gain_speedup_x100") for r in loop_records]),
+        "loop_gain_cfu_lut_median": None if loop_mixed else _median(
+            [r.get("loop_gain_cfu_lut") for r in loop_records]),
+        "loop_warning": (
+            "Loop round statistics unavailable: runs use different measurement protocols "
+            f"({', '.join(loop_protocols)}); new and legacy measurements are not comparable."
+            if loop_mixed else ""
+        ),
+    })
     for k in PASS_AT_K:
         row[f"pass_at_{k}_budget"] = budget_pass_at_k(records, k)
         row[f"pass_at_{k}_sample"] = sample_pass_at_k(records, k)

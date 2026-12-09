@@ -121,6 +121,29 @@ class RunArtifacts:
             metadata=metadata or {},
         )
 
+    def write_bytes(
+        self,
+        stage: str,
+        relative: str,
+        data: bytes,
+        *,
+        kind: str = "binary",
+        status: str = "produced",
+        inputs: list[str] | None = None,
+        visible_files: list[str] | None = None,
+        metadata: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        return self._write(
+            stage,
+            relative,
+            data,
+            kind=kind,
+            status=status,
+            inputs=inputs or [],
+            visible_files=visible_files or [],
+            metadata=metadata or {},
+        )
+
     def write_yaml(
         self,
         stage: str,

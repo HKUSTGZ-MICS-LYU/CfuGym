@@ -78,6 +78,11 @@ def parse_cli_stdout(text: str) -> dict:
     m = re.search(r"^visibility=(\S+)", text, re.M)
     if m:
         out["visibility"] = m.group(1)
+    # The CLI prints hw_lang only for a non-default language (see cli.py), so an
+    # absent line is not evidence of ``spinal`` on its own.
+    m = re.search(r"^hw_lang=(\S+)", text, re.M)
+    if m:
+        out["hw_lang"] = m.group(1)
     m = re.search(r"^\s*speedup\s+= (\d+(?:\.\d+)?)x", text, re.M)
     if m:
         out["speedup_x100"] = int(round(float(m.group(1)) * 100))
@@ -118,6 +123,11 @@ def parse_report(text: str, warnings: list[str]) -> dict:
     m = re.search(r"^- stopped at: (\S+)", text, re.M)
     if m:
         out["stopped_at"] = m.group(1)
+    # Same rule as the CLI line: the report states the hardware language only
+    # when it is not the default one.
+    m = re.search(r"^Hardware language: (\S+)", text, re.M)
+    if m:
+        out["hw_lang"] = m.group(1)
 
     gates: dict = {}
     section = re.search(r"^## Gates\n(.*?)(?=^## )", text, re.M | re.S)

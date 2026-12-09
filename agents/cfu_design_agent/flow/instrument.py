@@ -252,6 +252,14 @@ def _wrap_node(fn):
                 checked.update(key for key in ("analysis", "isa")
                                if (reported.get(key) or {}).get("ok") and after.get(key) and
                                (reported.get(key) or {}).get("input_sha256") == after[key])
+            if name == "review_and_route" and (reported.get("review") or {}).get("restored_delivery") is not None:
+                # Terminal fallback delivery is Host-owned and hash-checked
+                # against the restored sources and compiled products. Preserve
+                # only gates whose saved input_sha256 matches the recomputed
+                # fingerprint of the restored candidate.
+                checked.update(key for key in after
+                               if (reported.get(key) or {}).get("ok") and after.get(key) and
+                               (reported.get(key) or {}).get("input_sha256") == after[key])
             if before:
                 gates = update.get("gates", state.get("gates") or {})
                 # A gate checked by this node is freshly evaluated against the

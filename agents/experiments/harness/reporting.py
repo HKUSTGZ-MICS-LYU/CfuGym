@@ -7,12 +7,13 @@ import json
 from datetime import datetime, timezone
 from pathlib import Path
 
-from agents.experiments.harness import history, layers, metrics, parsing
+from agents.experiments.harness import history, layers, metrics, naming, parsing
 from agents.cfu_design_agent.runtime import provenance
 
 RUNS_COLUMNS = [
     "exp_id", "run_name", "run_id", "model_config", "model", "benchmark", "suite",
-    "layer", "ablation_scheme", "ablation_flags", "ablation_observed",
+    "layer", "hw_lang", "hw_lang_observed",
+    "ablation_scheme", "ablation_flags", "ablation_observed",
     "conformance_mode", "conformance_promote", "max_conformance_runs",
     "conformance_mode_observed", "conformance_promote_observed", "max_conformance_runs_observed",
     "repeat", "max_iters", "verify_submissions", "max_verify_submissions",
@@ -27,6 +28,11 @@ RUNS_COLUMNS = [
     "resource_part", "resource_phase", "resource_provenance", "resource_warning",
     *metrics.RESOURCE_FIELDS,
     "yosys_cells", "yosys_wire_bits",
+    # --loop ledger (per-round measured values, not final-candidate performance)
+    "loop_ledger", "loop_rounds_total", "loop_rounds_measured", "loop_best_round",
+    "loop_final_round", "loop_first_speedup_x100", "loop_best_speedup_x100",
+    "loop_final_speedup_x100", "loop_first_cfu_lut", "loop_best_cfu_lut",
+    "loop_gain_speedup_x100", "loop_gain_cfu_lut", "loop_rounds",
     "token_calls", "token_in", "token_out", "token_total", "token_cached_in",
     "token_usage_source", "token_usage_complete", "token_usage_warnings", "current_performance", "last_observed_valid_performance", "historical_best_performance",
     "wall_seconds", "profile_cache_status", "visibility", "infra_retries",
@@ -35,14 +41,14 @@ RUNS_COLUMNS = [
 ]
 
 FAILURES_COLUMNS = [
-    "exp_id", "run_name", "model", "benchmark", "layer", "repeat", "kind", "attempt",
+    "exp_id", "run_name", "model", "benchmark", "layer", "hw_lang", "repeat", "kind", "attempt",
     "failure_class", "failure_rung", "trigger_rung", "repair_target",
     "decision_source", "budget_exhausted", "detail", "evidence",
     "historical_best_speedup_x100", "historical_best_protocol", "historical_best_evidence",
 ]
 
 PASS_AT_K_COLUMNS = [
-    "model", "benchmark", "layer", "runs", "complete_runs",
+    "model", "benchmark", "layer", "hw_lang", "runs", "complete_runs",
     "pass_at_1_budget", "pass_at_3_budget", "pass_at_5_budget",
     "pass_at_1_sample", "pass_at_3_sample", "pass_at_5_sample",
     "pass_at_1_ci95", "pass_at_3_ci95", "pass_at_5_ci95",
@@ -57,7 +63,37 @@ PASS_AT_K_COLUMNS = [
     "cost_backends", "resource_samples", "resource_warning",
     *[f"{field}_{stat}" for field in metrics.RESOURCE_FIELDS for stat in ("samples", *metrics.STAT_NAMES)],
     "yosys_cells_median", "failure_classes",
+    "loop_runs", "loop_rounds_measured_mean", "loop_first_speedup_x100_median",
+    "loop_best_speedup_x100_median",
+    "loop_gain_speedup_x100_median", "loop_gain_cfu_lut_median", "loop_warning",
 ]
+
+
+def record_hw_lang(record: dict) -> str:
+    """The language a record belongs to: observed evidence, then scheduled, then default.
+
+    Records collected before the language dimension existed carry neither field;
+    the harness never scheduled anything but the agent default back then, so they
+    resolve to ``spinal`` and keep their historical single-cell aggregation.
+    """
+    for key in ("hw_lang_observed", "hw_lang"):
+        lang = naming.normalize_hw_lang(record.get(key))
+        if lang:
+            return lang
+    return naming.DEFAULT_HW_LANG
+
+
+def _cell_parts(cell) -> tuple[str, str, str, str, dict]:
+    """Normalize a cell to ``(layer, model, benchmark, hw_lang, metrics_row)``.
+
+    Language-aware cells are 5-tuples; the historical 4-tuple shape (no language
+    dimension) stays readable so archived callers and tests keep working.
+    """
+    if len(cell) == 5:
+        layer, model, benchmark, hw_lang, row = cell
+        return str(layer), str(model), str(benchmark), str(hw_lang or ""), row
+    layer, model, benchmark, row = cell
+    return str(layer), str(model), str(benchmark), "", row
 
 
 def load_records(exp_dir: Path) -> list[dict]:
@@ -72,6 +108,10 @@ def load_records(exp_dir: Path) -> list[dict]:
             continue
         if isinstance(data, dict) and data.get("terminal"):
             data.setdefault("layer", "full")
+            # Pre-language records ran the agent default; say so instead of
+            # leaving the CSV empty (the cell key resolves through this too).
+            data.setdefault("hw_lang", naming.DEFAULT_HW_LANG)
+            data.setdefault("hw_lang_observed", "unknown")
             # Re-aggregating an older archive must not resurrect a draft as a
             # success. Prefer its archived sim gate; disk evidence is used only
             # when the framework artifacts were not already marked stale.
@@ -127,7 +167,8 @@ def load_records(exp_dir: Path) -> list[dict]:
             data["historical_best_performance"] = history.best_speedup(data, Path(fw)) if fw else {}
             records.append(data)
     records.sort(key=lambda r: (str(r.get("model_config")), str(r.get("benchmark")),
-                                layers._layer_order(r.get("layer")), int(r.get("repeat") or 0)))
+                                layers._layer_order(r.get("layer")), record_hw_lang(r),
+                                int(r.get("repeat") or 0)))
     return records
 
 
@@ -160,7 +201,7 @@ def write_runs_csv(records: list[dict], path: Path) -> None:
                 if not best and row["observed_speedup_x100"]:
                     row["display_speedup_x100"] = row["observed_speedup_x100"]
                     row["display_speedup_source"] = "draft_diagnostic" if record["implementation_design_type"] == "draft" else "invalid_type_diagnostic"
-            for key in ("measurement", "benchmark_integrity", "current_performance", "last_observed_valid_performance", "historical_best_performance", "resource_provenance"):
+            for key in ("measurement", "benchmark_integrity", "current_performance", "last_observed_valid_performance", "historical_best_performance", "resource_provenance", "loop_rounds"):
                 if isinstance(record.get(key), dict):
                     row[key] = json.dumps(record[key], sort_keys=True)
             writer.writerow(row)
@@ -174,7 +215,7 @@ def write_failures_csv(records: list[dict], path: Path) -> None:
             rows.append({
                 "exp_id": record.get("exp_id"), "run_name": record.get("run_name"),
                 "model": record.get("model_config"), "benchmark": record.get("benchmark"),
-                "layer": record.get("layer", "full"),
+                "layer": record.get("layer", "full"), "hw_lang": record_hw_lang(record),
                 "repeat": record.get("repeat"), "kind": "terminal",
                 "attempt": record.get("attempt_index"),
                 "failure_class": failure.get("failure_class"),
@@ -191,7 +232,7 @@ def write_failures_csv(records: list[dict], path: Path) -> None:
             rows.append({
                 "exp_id": record.get("exp_id"), "run_name": record.get("run_name"),
                 "model": record.get("model_config"), "benchmark": record.get("benchmark"),
-                "layer": record.get("layer", "full"),
+                "layer": record.get("layer", "full"), "hw_lang": record_hw_lang(record),
                 "repeat": record.get("repeat"), "kind": episode.get("kind", "repair"),
                 "attempt": record.get("attempt_index"),
                 "failure_class": "", "failure_rung": "",
@@ -208,21 +249,23 @@ def write_failures_csv(records: list[dict], path: Path) -> None:
             writer.writerow({key: metrics._fmt(row.get(key)) for key in FAILURES_COLUMNS})
 
 
-def write_pass_at_k_csv(cells: list[tuple[str, str, str, dict]], path: Path) -> None:
+def write_pass_at_k_csv(cells: list, path: Path) -> None:
     with path.open("w", newline="") as handle:
         writer = csv.DictWriter(handle, fieldnames=PASS_AT_K_COLUMNS, extrasaction="ignore")
         writer.writeheader()
-        for layer, model, benchmark, metrics_row in cells:
-            row = {"model": model, "benchmark": benchmark, "layer": layer}
+        for cell in cells:
+            layer, model, benchmark, hw_lang, metrics_row = _cell_parts(cell)
+            row = {"model": model, "benchmark": benchmark, "layer": layer, "hw_lang": hw_lang}
             row.update(metrics_row)
             writer.writerow({key: metrics._fmt(row.get(key)) for key in PASS_AT_K_COLUMNS})
 
 
-def _ablation_summary_lines(cells: list[tuple[str, str, str, dict]], meta: dict | None = None) -> list[str]:
+def _ablation_summary_lines(cells: list, meta: dict | None = None) -> list[str]:
     """Use archived definitions: old experiments must not acquire new semantics."""
     meta = meta or {}
     stored = meta.get("layers") or {}
-    seen = {str(c[0]) for c in cells}
+    parts = [_cell_parts(cell) for cell in cells]
+    seen = {part[0] for part in parts}
     scheme = meta.get("ablation_scheme")
     if scheme == layers.V2_ABLATION_SCHEME:
         version = 2
@@ -264,14 +307,22 @@ def _ablation_summary_lines(cells: list[tuple[str, str, str, dict]], meta: dict 
     lines.append("")
     lines.append("### Layer comparison (pass@k budget, k=1/3/5; complete/runs)")
     lines.append("")
-    by_key = {(layer, model, benchmark): m for layer, model, benchmark, m in cells}
-    pairs = sorted({(model, benchmark) for _, model, benchmark, _ in cells})
-    lines.append("| model | benchmark | " + " | ".join(layers_present) + " |")
-    lines.append("| --- | --- | " + " | ".join("---" for _ in layers_present) + " |")
-    for model, benchmark in pairs:
-        row = [model, benchmark]
+    # A language column only appears when the experiment really has more than
+    # one hardware language, so a single-language archive keeps its old shape.
+    langs = sorted({part[3] for part in parts if part[3]})
+    show_lang = len(langs) > 1
+    by_key = {(layer, model, benchmark, hw_lang): m
+              for layer, model, benchmark, hw_lang, m in parts}
+    pairs = sorted({(model, benchmark, hw_lang)
+                    for _layer, model, benchmark, hw_lang, _m in parts})
+    lines.append("| model | benchmark | " + ("hw_lang | " if show_lang else "")
+                 + " | ".join(layers_present) + " |")
+    lines.append("| --- | --- | " + ("--- | " if show_lang else "")
+                 + " | ".join("---" for _ in layers_present) + " |")
+    for model, benchmark, hw_lang in pairs:
+        row = [model, benchmark] + ([hw_lang] if show_lang else [])
         for layer in layers_present:
-            m = by_key.get((layer, model, benchmark))
+            m = by_key.get((layer, model, benchmark, hw_lang))
             if not m:
                 row.append("—")
                 continue
@@ -282,50 +333,137 @@ def _ablation_summary_lines(cells: list[tuple[str, str, str, dict]], meta: dict 
     return lines
 
 
-def write_summary_md(exp_dir: Path, meta: dict, records: list[dict], cells: list[tuple[str, str, str, dict]]) -> Path:
+def _hw_lang_summary_lines(cells: list) -> list[str]:
+    """Side-by-side hardware-language comparison; empty for a single language."""
+    parts = [_cell_parts(cell) for cell in cells]
+    langs = sorted({part[3] for part in parts if part[3]})
+    if len(langs) < 2:
+        return []
+    by_key = {(model, benchmark, hw_lang): m
+              for _layer, model, benchmark, hw_lang, m in parts}
+    pairs = sorted({(model, benchmark) for _l, model, benchmark, _lang, _m in parts})
+    lines = ["## Hardware language comparison", "",
+             "Each cell is one (model, benchmark, hardware language) group; languages never pool "
+             "into one number. Rows are complete/runs, pass@1/3/5 budget estimators, median "
+             "speedup of valid successful runs and mean post-route CFU LUT (n). "
+             "Blank means no valid evidence, never zero.", "",
+             "| model | benchmark | " + " | ".join(langs) + " |",
+             "| --- | --- | " + " | ".join("---" for _ in langs) + " |"]
+    for model, benchmark in pairs:
+        row = [model, benchmark]
+        for lang in langs:
+            m = by_key.get((model, benchmark, lang))
+            if not m:
+                row.append("—")
+                continue
+            triple = "/".join(metrics._fmt(m.get(f"pass_at_{k}_budget")) or "—" for k in metrics.PASS_AT_K)
+            lut = m.get("vivado_cfu_lut_mean")
+            lut_text = (f"{metrics._fmt(lut)} ({m.get('vivado_cfu_lut_samples', 0)})"
+                        if lut is not None else "—")
+            row.append(f"{m['complete_runs']}/{m['runs']} | {triple} | "
+                       f"{metrics._fmt(m.get('speedup_ratio_x_median')) or '—'} | {lut_text}")
+        lines.append("| " + " | ".join(row) + " |")
+    lines.append("")
+    lines.append("Per-language caveats: verilog/amaranth skip the Scala static encoding check and "
+                 "fixed-result lint (Verilator/Yosys syntax and synthesis checks apply instead), "
+                 "and amaranth adds an emission step. A language with no complete run is reported "
+                 "as unavailable under the current gates, not as a zero speedup.")
+    lines.append("")
+    return lines
+
+
+def _loop_summary_lines(cells: list) -> list[str]:
+    """--loop ledger summary; empty when no run in the experiment has a ledger."""
+    parts = [_cell_parts(cell) for cell in cells]
+    if not any(m.get("loop_runs") for *_rest, m in parts):
+        return []
+    lines = ["## Loop rounds (per-round measured ledger, not final-candidate performance)", "",
+             "Values come from each run's `12_review/optimization_rounds.yaml`: the first and best "
+             "MEASURED round and their difference. The delivered candidate is chosen separately, so "
+             "a positive gain here is not a delivery guarantee, and rounds of different measurement "
+             "protocols are never pooled (see the notice column).", "",
+             "| model | benchmark | hw_lang | runs with ledger | measured rounds (mean) | "
+             "first speedup×100 | best speedup×100 | gain ×100 (median) | gain CFU LUT (median) | notice |",
+             "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |"]
+    for layer, model, benchmark, hw_lang, m in parts:
+        if not m.get("loop_runs"):
+            continue
+        lines.append(
+            f"| {model} | {benchmark} | {hw_lang or '—'} | {m.get('loop_runs', 0)} "
+            f"| {metrics._fmt(m.get('loop_rounds_measured_mean'))} "
+            f"| {metrics._fmt(m.get('loop_first_speedup_x100_median'))} "
+            f"| {metrics._fmt(m.get('loop_best_speedup_x100_median'))} "
+            f"| {metrics._fmt(m.get('loop_gain_speedup_x100_median'))} "
+            f"| {metrics._fmt(m.get('loop_gain_cfu_lut_median'))} "
+            f"| {str(m.get('loop_warning') or '—').replace('|', '/')} |")
+    lines.append("")
+    return lines
+
+
+def write_summary_md(exp_dir: Path, meta: dict, records: list[dict], cells: list) -> Path:
+    parts = [_cell_parts(cell) for cell in cells]
     lines = [f"# Experiment {meta.get('exp_id', exp_dir.name)}", ""]
     lines.append(f"- generated_at: {datetime.now(timezone.utc).isoformat()}")
     lines.append(f"- estimand: {metrics.ESTIMAND_HELP}")
     lines.append(f"- git: {meta.get('git_commit', '?')} (dirty={meta.get('git_dirty')})")
     lines.append(f"- runs: {len(records)}")
+    langs = sorted({part[3] for part in parts if part[3]})
+    show_lang = len(langs) > 1
+    if show_lang:
+        lines.append(f"- hardware languages: {', '.join(langs)}")
     lines.append("")
 
-    # The layer column only earns its space when the experiment is ablated.
-    layers_seen = {str(c[0]) for c in cells}
+    # The layer column only earns its space when the experiment is ablated; the
+    # language column only when more than one hardware language was scheduled.
+    layers_seen = {part[0] for part in parts}
     show_layer = bool(layers_seen - {"full"})
-    head = "| model | benchmark | " + ("layer | " if show_layer else "") \
-        + "runs | complete | pass@%d | CI95 | sample | attempts(med) |"
+
+    def header(*columns: str, layer_always: bool = False) -> str:
+        cols = ["model", "benchmark"]
+        if show_layer or layer_always:
+            cols.append("layer")
+        if show_lang:
+            cols.append("hw_lang")
+        cols.extend(columns)
+        return "| " + " | ".join(cols) + " |"
+
+    def rule(*columns: str, layer_always: bool = False) -> str:
+        count = 2 + (1 if (show_layer or layer_always) else 0) + (1 if show_lang else 0) + len(columns)
+        return "| " + " | ".join("---" for _ in range(count)) + " |"
+
+    def row(model, benchmark, layer, hw_lang, *values, layer_always: bool = False) -> str:
+        cols = [str(model), str(benchmark)]
+        if show_layer or layer_always:
+            cols.append(str(layer))
+        if show_lang:
+            cols.append(str(hw_lang or "—"))
+        cols.extend(str(value) for value in values)
+        return "| " + " | ".join(cols) + " |"
 
     for k in metrics.PASS_AT_K:
         lines.append(f"## pass@{k} (budget estimator)")
         lines.append("")
-        lines.append(head % k)
-        if show_layer:
-            lines.append("| --- | --- | --- | --- | --- | --- | --- | --- | --- |")
-        else:
-            lines.append("| --- | --- | --- | --- | --- | --- | --- | --- |")
-        for layer, model, benchmark, m in cells:
-            row = f"| {model} | {benchmark} | "
-            if show_layer:
-                row += f"{layer} | "
-            row += (
-                f"{m['runs']} | {m['complete_runs']} "
-                f"| {metrics._fmt(m.get(f'pass_at_{k}_budget'))} | {m.get(f'pass_at_{k}_ci95', '')} "
-                f"| {metrics._fmt(m.get(f'pass_at_{k}_sample'))} | {metrics._fmt(m.get('attempt_index_median'))} |"
-            )
-            lines.append(row)
+        lines.append(header("runs", "complete", f"pass@{k}", "CI95", "sample", "attempts(med)"))
+        lines.append(rule("runs", "complete", f"pass@{k}", "CI95", "sample", "attempts(med)"))
+        for layer, model, benchmark, hw_lang, m in parts:
+            lines.append(row(
+                model, benchmark, layer, hw_lang,
+                m["runs"], m["complete_runs"],
+                metrics._fmt(m.get(f"pass_at_{k}_budget")), m.get(f"pass_at_{k}_ci95", ""),
+                metrics._fmt(m.get(f"pass_at_{k}_sample")), metrics._fmt(m.get("attempt_index_median")),
+            ))
         lines.append("")
 
     if show_layer:
         lines.extend(_ablation_summary_lines(cells, meta))
+    lines.extend(_hw_lang_summary_lines(cells))
 
     lines.append("## Failure breakdown (failure_class)")
     lines.append("")
-    lines.append("| model | benchmark | " + ("layer | " if show_layer else "") + "failure classes |")
-    lines.append("| --- | --- | " + ("--- | " if show_layer else "") + "--- |")
-    for layer, model, benchmark, m in cells:
-        row = f"| {model} | {benchmark} | " + (f"{layer} | " if show_layer else "")
-        lines.append(row + f"{m.get('failure_classes') or '—'} |")
+    lines.append(header("failure classes"))
+    lines.append(rule("failure classes"))
+    for layer, model, benchmark, hw_lang, m in parts:
+        lines.append(row(model, benchmark, layer, hw_lang, m.get("failure_classes") or "—"))
     lines.append("")
 
     lines.extend([
@@ -336,12 +474,13 @@ def write_summary_md(exp_dir: Path, meta: dict, records: list[dict], cells: list
         "New and legacy measurements are not comparable. A mixed-protocol cell has no speedup "
         "statistics; pass@k, effort and cost statistics are unaffected. Integrity gate status is "
         "not proof of true operation equivalence or an arbitrary semantic anti-cheat guarantee.",
-        "", "| model | benchmark | layer | complete-run protocols | notice |",
-        "| --- | --- | --- | --- | --- |",
+        "", header("complete-run protocols", "notice", layer_always=True),
+        rule("complete-run protocols", "notice", layer_always=True),
     ])
-    for layer, model, benchmark, m in cells:
-        lines.append(f"| {model} | {benchmark} | {layer} | "
-                     f"{m.get('measurement_protocols') or '—'} | {m.get('speedup_warning') or '—'} |")
+    for layer, model, benchmark, hw_lang, m in parts:
+        lines.append(row(model, benchmark, layer, hw_lang,
+                         m.get("measurement_protocols") or "—",
+                         m.get("speedup_warning") or "—", layer_always=True))
     lines.append("")
 
     lines.extend(["## Speedup-floor failures: historical best", "",
@@ -364,16 +503,18 @@ def write_summary_md(exp_dir: Path, meta: dict, records: list[dict], cells: list
 
     lines.append("## Cost of successful runs")
     lines.append("")
-    lines.append("| model | benchmark | " + ("layer | " if show_layer else "")
-                 + "tokens/run | wall h/run | speedup median (ratio×) | yosys cells (generic, not FPGA LUTs) |")
-    lines.append("| --- | --- | " + ("--- | " if show_layer else "") + "--- | --- | --- | --- |")
-    for layer, model, benchmark, m in cells:
-        row = f"| {model} | {benchmark} | " + (f"{layer} | " if show_layer else "")
-        lines.append(
-            row + f"{metrics._fmt(m.get('tokens_per_complete_mean'))} "
-            f"| {metrics._fmt(m.get('wall_h_per_complete_mean'))} | {metrics._fmt(m.get('speedup_ratio_x_median'))} "
-            f"| {metrics._fmt(m.get('yosys_cells_median'))} |"
-        )
+    lines.append(header("tokens/run", "wall h/run", "speedup median (ratio×)",
+                        "yosys cells (generic, not FPGA LUTs)"))
+    lines.append(rule("tokens/run", "wall h/run", "speedup median (ratio×)",
+                      "yosys cells (generic, not FPGA LUTs)"))
+    for layer, model, benchmark, hw_lang, m in parts:
+        lines.append(row(
+            model, benchmark, layer, hw_lang,
+            metrics._fmt(m.get("tokens_per_complete_mean")),
+            metrics._fmt(m.get("wall_h_per_complete_mean")),
+            metrics._fmt(m.get("speedup_ratio_x_median")),
+            metrics._fmt(m.get("yosys_cells_median")),
+        ))
     lines.append("")
 
     lines.extend([
@@ -382,12 +523,16 @@ def write_summary_md(exp_dir: Path, meta: dict, records: list[dict], cells: list
         "Only complete, non-infrastructure runs with valid current performance contribute. "
         "Empty groups stay blank; a single sample has identical min/max/mean/median. "
         "Mixed measurement protocols are not pooled (valid runs and pooled samples are reported separately).",
-        "", "| model | benchmark | layer | samples | valid runs | min (ratio×) | max (ratio×) | mean (ratio×) | median (ratio×) |",
-        "| --- | --- | --- | --- | --- | --- | --- | --- | --- |",
+        "", header("samples", "valid runs", "min (ratio×)", "max (ratio×)",
+                   "mean (ratio×)", "median (ratio×)", layer_always=True),
+        rule("samples", "valid runs", "min (ratio×)", "max (ratio×)",
+             "mean (ratio×)", "median (ratio×)", layer_always=True),
     ])
-    for layer, model, benchmark, m in cells:
-        values = " | ".join(metrics._fmt(m.get(f"speedup_ratio_x_{stat}")) for stat in metrics.STAT_NAMES)
-        lines.append(f"| {model} | {benchmark} | {layer} | {m.get('speedup_samples', 0)} | {m.get('speedup_valid_runs', 0)} | {values} |")
+    for layer, model, benchmark, hw_lang, m in parts:
+        values = [metrics._fmt(m.get(f"speedup_ratio_x_{stat}")) for stat in metrics.STAT_NAMES]
+        lines.append(row(model, benchmark, layer, hw_lang,
+                         m.get("speedup_samples", 0), m.get("speedup_valid_runs", 0), *values,
+                         layer_always=True))
     lines.extend([
         "", "## Vivado resources of successful runs (post-route)", "",
         "Only successful current-candidate Vivado cost evidence with matching input/evaluation provenance contributes. "
@@ -395,10 +540,12 @@ def write_summary_md(exp_dir: Path, meta: dict, records: list[dict], cells: list
         "LUT/FF/DSP are counts. Entries show mean (available sample count). "
         "Missing/unsupported resources stay blank, never zero-filled or inferred from Yosys generic cells. "
         "Per-metric min/max/mean/median are retained in pass_at_k.csv.",
-        "", "| model | benchmark | layer | backend | scope | valid resource runs | LUT mean (n) | FF mean (n) | BRAM36 mean (n) | DSP mean (n) | notice |",
-        "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
+        "", header("backend", "scope", "valid resource runs", "LUT mean (n)", "FF mean (n)",
+                   "BRAM36 mean (n)", "DSP mean (n)", "notice", layer_always=True),
+        rule("backend", "scope", "valid resource runs", "LUT mean (n)", "FF mean (n)",
+             "BRAM36 mean (n)", "DSP mean (n)", "notice", layer_always=True),
     ])
-    for layer, model, benchmark, m in cells:
+    for layer, model, benchmark, hw_lang, m in parts:
         for scope in ("soc", "cfu"):
             values = []
             for name in ("lut", "ff", "bram_36k", "dsp"):
@@ -408,18 +555,25 @@ def write_summary_md(exp_dir: Path, meta: dict, records: list[dict], cells: list
             notice = str(m.get("resource_warning") or "").replace("|", "/").replace("\n", " ")
             if not m.get("resource_samples") and not notice:
                 notice = "unsupported/unavailable: no matching successful Vivado resource evidence"
-            lines.append(f"| {model} | {benchmark} | {layer} | {m.get('cost_backends', 'unknown')} | {scope} | {m.get('resource_samples', 0)} | "
-                         + " | ".join(values) + f" | {notice} |")
+            lines.append(row(model, benchmark, layer, hw_lang,
+                             m.get("cost_backends", "unknown"), scope, m.get("resource_samples", 0),
+                             *values, notice, layer_always=True))
     lines.append("")
+
+    lines.extend(_loop_summary_lines(cells))
 
     lines.append("## Request usage completeness")
     lines.append("")
     lines.append("Costs use one final known usage per request ID, including failed requests. Unknown usage is missing, not zero; known subtotals are lower bounds. Infrastructure attempts remain outside pass@k, but their observed cost is retained.")
     lines.append("")
-    lines.append("| model | benchmark | layer | missing-usage model runs | infra calls | infra known tokens (lower bound) |")
-    lines.append("| --- | --- | --- | --- | --- | --- |")
-    for layer, model, benchmark, m in cells:
-        lines.append(f"| {model} | {benchmark} | {layer} | {m.get('usage_missing_runs', 0)} | {m.get('infra_cost_calls', 0)} | {m.get('infra_cost_known_tokens', 0)} |")
+    lines.append(header("missing-usage model runs", "infra calls", "infra known tokens (lower bound)",
+                        layer_always=True))
+    lines.append(rule("missing-usage model runs", "infra calls", "infra known tokens (lower bound)",
+                      layer_always=True))
+    for layer, model, benchmark, hw_lang, m in parts:
+        lines.append(row(model, benchmark, layer, hw_lang,
+                         m.get("usage_missing_runs", 0), m.get("infra_cost_calls", 0),
+                         m.get("infra_cost_known_tokens", 0), layer_always=True))
     lines.append("")
     lines.append("## Run effort & verification load (means over all runs)")
     lines.append("")
@@ -428,15 +582,12 @@ def write_summary_md(exp_dir: Path, meta: dict, records: list[dict], cells: list
                  "verification (the benchmark's verify oracle / fail symbol / the "
                  "harness result comparison) rejected the accelerated build.")
     lines.append("")
-    lines.append("| model | benchmark | " + ("layer | " if show_layer else "")
-                 + "calls/run | tokens/run | verify failures/run |")
-    lines.append("| --- | --- | " + ("--- | " if show_layer else "") + "--- | --- | --- |")
-    for layer, model, benchmark, m in cells:
-        row = f"| {model} | {benchmark} | " + (f"{layer} | " if show_layer else "")
-        lines.append(
-            row + f"{metrics._fmt(m.get('calls_mean'))} | {metrics._fmt(m.get('tokens_mean'))} "
-            f"| {metrics._fmt(m.get('verify_failures_mean'))} |"
-        )
+    lines.append(header("calls/run", "tokens/run", "verify failures/run"))
+    lines.append(rule("calls/run", "tokens/run", "verify failures/run"))
+    for layer, model, benchmark, hw_lang, m in parts:
+        lines.append(row(model, benchmark, layer, hw_lang,
+                         metrics._fmt(m.get("calls_mean")), metrics._fmt(m.get("tokens_mean")),
+                         metrics._fmt(m.get("verify_failures_mean"))))
     lines.append("")
 
     infra_runs = [r for r in records if (r.get("infra") or {}).get("infra")]
@@ -466,17 +617,20 @@ def write_summary_md(exp_dir: Path, meta: dict, records: list[dict], cells: list
 
 def aggregate(exp_dir: Path, meta: dict, bootstrap_iters: int = 10000) -> dict:
     records = load_records(exp_dir)
-    # One cell per (layer, model, benchmark): ablation layers of the same
-    # model x benchmark pair must never pool into one number.
-    by_cell: dict[tuple[str, str, str], list[dict]] = {}
+    # One cell per (layer, model, benchmark, hardware language): ablation layers
+    # and hardware languages of the same model x benchmark pair must never pool
+    # into one number.
+    by_cell: dict[tuple[str, str, str, str], list[dict]] = {}
     for record in records:
         key = (str(record.get("layer") or "full"),
-               str(record.get("model_config")), str(record.get("benchmark")))
+               str(record.get("model_config")), str(record.get("benchmark")),
+               record_hw_lang(record))
         by_cell.setdefault(key, []).append(record)
     cells = []
-    for (layer, model, benchmark), cell_records in sorted(
-            by_cell.items(), key=lambda kv: (layers._layer_order(kv[0][0]), kv[0][1], kv[0][2])):
-        cells.append((layer, model, benchmark, metrics.cell_metrics(cell_records, bootstrap_iters)))
+    for (layer, model, benchmark, hw_lang), cell_records in sorted(
+            by_cell.items(), key=lambda kv: (layers._layer_order(kv[0][0]), kv[0][1], kv[0][2], kv[0][3])):
+        cells.append((layer, model, benchmark, hw_lang,
+                      metrics.cell_metrics(cell_records, bootstrap_iters)))
 
     results = exp_dir / "results"
     results.mkdir(parents=True, exist_ok=True)

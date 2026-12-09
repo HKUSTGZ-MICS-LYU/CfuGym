@@ -98,17 +98,56 @@ def review_and_route(state: CfuDesignState) -> CfuDesignState:
         except (OSError, ValueError, PolicyError) as exc:
             target = ""
             optimization = {**optimization, "continue": False, "source": "restore_failed", "reason": str(exc)}
+    abstained = (state.get("termination_reason") == "ABSTAIN" or gates._rung_gate(state, "isa").get("abstain"))
+    delivered_restored_round: int | None = None
+    fallback_from_status = ""
+    delivery_restore_error = ""
+    final_round = rounds[-1]["round"] if rounds else None
+    if (not target and state.get("loop_optimize") and not abstained
+            and not state.get("dry_run", False) and selected
+            and str(selected["round"]) in snapshots):
+        candidate_round = selected["round"]
+        need_delivery_restore = (
+            status in {"failed", "blocked"}
+            or (status == "complete" and final_round is not None and candidate_round != final_round)
+        )
+        if need_delivery_restore:
+            try:
+                restored = candidates.restore_delivered_candidate(planner_state, snapshots[str(candidate_round)])
+                fallback_from_status = status
+                status, decision = "complete", "final_report"
+                delivered_restored_round = candidate_round
+            except (OSError, ValueError, PolicyError) as exc:
+                delivery_restore_error = str(exc)
     next_state = {**state, **restored}
     stopped = state.get("stopped_at", "")
     note = f"Reviewed the run: {status}."
-    if stopped:
+    if delivered_restored_round is not None and fallback_from_status != "complete":
+        note = (
+            f"Final exploration round {final_round} ended as {fallback_from_status}; "
+            f"restored validated incumbent round {delivered_restored_round} for delivery."
+        )
+    elif delivered_restored_round is not None:
+        note = (
+            f"Restored validated incumbent round {delivered_restored_round} for final delivery "
+            f"(final round {final_round} was not selected)."
+        )
+    elif stopped:
         note = f"Reviewed the run: {status} (stopped at {stopped})."
-    if state.get("termination_reason") == "ABSTAIN" or gates._rung_gate(state, "isa").get("abstain"):
+    if abstained:
         termination_reason = "ABSTAIN"
     elif status == "complete":
-        termination_reason = "BUDGET_EXHAUSTED" if optimization.get("source") in {"eval_budget", "budget"} else (
-            "NO_PROGRESS" if optimization.get("source") in {"patience", "planner_exhausted"} else "ACCEPT"
-        )
+        if delivered_restored_round is not None and fallback_from_status in {"failed", "blocked"}:
+            termination_reason = (
+                "BUDGET_EXHAUSTED"
+                if (not gates._verify_submissions_left(state) or not evaluations.remaining(state)
+                    or stopped == "evaluation_budget")
+                else "NO_PROGRESS"
+            )
+        else:
+            termination_reason = "BUDGET_EXHAUSTED" if optimization.get("source") in {"eval_budget", "budget"} else (
+                "NO_PROGRESS" if optimization.get("source") in {"patience", "planner_exhausted"} else "ACCEPT"
+            )
     elif status == "planned":
         termination_reason = "PLANNED"
     elif (not gates._verify_submissions_left(state) or not evaluations.remaining(state)
@@ -116,6 +155,19 @@ def review_and_route(state: CfuDesignState) -> CfuDesignState:
         termination_reason = "BUDGET_EXHAUSTED"
     else:
         termination_reason = "UNRECOVERABLE_FAILURE"
+    review_fields: dict[str, Any] = {
+        "decision": decision,
+        "status": status,
+        "next": target or "final_report",
+        "optimization": optimization,
+        "restored_parent": parent_round if (target and restored) else None,
+    }
+    if delivered_restored_round is not None:
+        review_fields["restored_delivery"] = delivered_restored_round
+        if fallback_from_status and fallback_from_status != "complete":
+            review_fields["fallback_from_status"] = fallback_from_status
+    if delivery_restore_error:
+        review_fields["delivery_restore_error"] = delivery_restore_error
     update: dict[str, Any] = {
         **restored,
         "status": status,
@@ -127,10 +179,7 @@ def review_and_route(state: CfuDesignState) -> CfuDesignState:
         "optimization_frontier": [item["round"] for item in frontier],
         "delivered_round": best_candidate.get("round", rounds[-1]["round"] if rounds else 0),
         "optimization_plan": {},
-        **outcome.stage_result(next_state, rung="review", ok=True, decision=decision, status=status,
-                               next=target or "final_report", optimization=optimization,
-                               restored_parent=parent_round if restored else None,
-                               history=note),
+        **outcome.stage_result(next_state, rung="review", ok=True, history=note, **review_fields),
         "llm_raw_outputs": optimization.get("raw_outputs") or ([raw_output] if raw_output else []),
     }
     if target == "extend_isa":
@@ -174,7 +223,7 @@ def review_and_route(state: CfuDesignState) -> CfuDesignState:
 
     artifacts = stage_services._artifacts_for_stage(state, "review")
     if state.get("loop_optimize") or len(rounds) > 1:
-        best = flow_optimize._best_round(rounds)
+        best = selected or flow_optimize._best_round(rounds)
         artifacts.write_yaml(
             "review",
             "12_review/optimization_rounds.yaml",
@@ -182,6 +231,7 @@ def review_and_route(state: CfuDesignState) -> CfuDesignState:
                 "rounds": rounds,
                 "best_round": (best or {}).get("round"),
                 "final_round": rounds[-1]["round"] if rounds else None,
+                "delivered_round": update["delivered_round"],
                 "status": status,
             },
             status="produced",
@@ -193,7 +243,8 @@ def review_and_route(state: CfuDesignState) -> CfuDesignState:
             {**optimization, "target": target, "round": len(rounds)},
             status="produced",
         )
-    stage_services._report_review_decision(state, update["gates"]["review"]["decision"], status)
+    decision_state = {**next_state, "gates": update["gates"]} if delivered_restored_round is not None else state
+    stage_services._report_review_decision(decision_state, update["gates"]["review"]["decision"], status)
     return update
 
 

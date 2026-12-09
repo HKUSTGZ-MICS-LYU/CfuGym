@@ -12,6 +12,27 @@ MODEL_SLUGS = {
     "gpt-5.6-luna": "gpt56luna",
     "kimi-k3": "kimik3",
 }
+# Hardware design language of the AgentCfu overlay (``--hw-lang`` of the agent).
+# The harness only schedules a language when the caller asks for it, so a run
+# name carries a language token exactly when the experiment has that dimension.
+HW_LANGS = ("spinal", "verilog", "amaranth")
+DEFAULT_HW_LANG = "spinal"
+
+
+def normalize_hw_lang(value) -> str:
+    """A known language name, or ``''`` for anything else (never a guess)."""
+    text = str(value or "").strip().lower()
+    return text if text in HW_LANGS else ""
+
+
+def hw_lang_slug(hw_lang) -> str:
+    """Run-name token for a scheduled language; ``''`` when none was scheduled.
+
+    The token is namespaced (``hw-verilog``) so it can never collide with a
+    model, benchmark or ablation-layer token, and ``--only`` can select one arm.
+    """
+    lang = normalize_hw_lang(hw_lang)
+    return f"hw-{lang}" if lang else ""
 BENCHMARK_SLUGS = {
     "matmult-int": "matmultint",
     "md5sum": "md5sum",
@@ -51,6 +72,7 @@ def make_run_name(
     max_iters: int,
     infra_retry: int = 0,
     layer: str = "",
+    hw_lang: str = "",
 ) -> str:
     name = (
         f"{exp_id}-{model_slug(model_config)}-{benchmark_slug(benchmark)}"
@@ -59,6 +81,9 @@ def make_run_name(
     suffix = layer_slug(layer)
     if suffix:
         name += f"-{suffix}"
+    lang = hw_lang_slug(hw_lang)
+    if lang:
+        name += f"-{lang}"
     if infra_retry:
         name += f"-infra{int(infra_retry)}"
     return name
@@ -72,5 +97,5 @@ def job_run_name(job: dict, exp_id: str, max_iters: int, infra_retry: int = 0) -
     """
     return make_run_name(
         exp_id, job["model"], job["benchmark"], job["repeat"], max_iters,
-        infra_retry, layer=job.get("layer", ""),
+        infra_retry, layer=job.get("layer", ""), hw_lang=job.get("hw_lang", ""),
     )

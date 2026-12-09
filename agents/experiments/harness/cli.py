@@ -89,7 +89,7 @@ DEFAULT_PYTHON = "python3 -B"
 #: the run's recorded ablation flags (``layers.effective_ablation_flags``).
 RESERVED_AGENT_FLAGS = frozenset({
     "--embench", "--llm-config", "--run-id", "--max-iters", "--visibility",
-    "--profile-cache", "--workdir", "--out-dir", "--profile-only",
+    "--profile-cache", "--workdir", "--out-dir", "--profile-only", "--hw-lang",
 })
 
 AGENT_ARG_HELP = (
@@ -97,10 +97,28 @@ AGENT_ARG_HELP = (
     "agents/run_cfu_agent.py for every run (its original parameters, e.g. "
     "--skip-sim, --skip-yosys, --task, --no-conformance).  Harness-owned "
     "flags are rejected: use --models/--max-iters/--visibility/"
-    "--profile-cache for the corresponding agent options.  Ablation "
+    "--profile-cache/--hw-langs for the corresponding agent options.  Ablation "
     "switches passed here are recorded in each run's ablation flags; "
     "--layers is the way to schedule the capability ladder."
 )
+
+
+def _split_hw_langs(value: str) -> list[str]:
+    """Scheduled hardware languages, in order, duplicates removed.
+
+    An unknown name is fatal: a typo must never silently drop an arm of a
+    comparison and leave two languages looking like three.
+    """
+    langs: list[str] = []
+    for item in _split(value):
+        lang = naming.normalize_hw_lang(item)
+        if not lang:
+            raise SystemExit(
+                f"unknown --hw-langs entry {item!r} "
+                f"(expected: {', '.join(naming.HW_LANGS)})")
+        if lang not in langs:
+            langs.append(lang)
+    return langs
 
 
 def build_parser(
@@ -144,6 +162,11 @@ def build_parser(
                         help="Legacy full-flow visibility (default: standard). New ladder layers "
                              "have fixed basic/basic/extended/extended/extended tiers; omit this option.")
     parser.add_argument("--profile-cache", default="on", choices=("on", "off", "refresh"))
+    parser.add_argument("--hw-langs", default="",
+                        help="Comma list of AgentCfu hardware languages to schedule as a dimension "
+                             f"({', '.join(naming.HW_LANGS)}). Each language becomes its own cell and "
+                             "its own run-name token (hw-<lang>); the agent receives --hw-lang. "
+                             "Empty (default) schedules no language dimension and keeps canonical run names.")
     parser.add_argument("--infra-retries", type=int, default=2, help="Harness retries for infrastructure failures only (default: 2).")
     parser.add_argument("--infra-backoff", type=float, default=60.0,
                         help="Seconds to wait (jittered 1.0-1.5x) before retrying an infrastructure failure (default: 60).")
@@ -258,6 +281,10 @@ def main(
     opts = build_parser(
         description, default_layers, default_models, default_benchmarks, default_repeats, supports_raw,
     ).parse_args(cli_argv)
+    # Validate the language schedule before any early return, so a typo fails in
+    # every mode (--aggregate-only included) instead of only in the ones that
+    # happen to reach matrix expansion.
+    opts.hw_langs = _split_hw_langs(opts.hw_langs)
     # ``agent_args`` stays verbatim for experiment.yaml; the ablation switches
     # in it are folded into each job's recorded ablation flags instead of
     # being forwarded twice (argv + job flags), and everything else is the
@@ -309,6 +336,10 @@ def main(
             opts.visibility = saved_visibility
     else:
         opts.layers = layers.resolve_layers(opts.layers)
+    if opts.collect_only and "hw_langs" in prior_experiment:
+        # Re-collection must read the languages this experiment scheduled, not
+        # whatever the current command line happens to say.
+        opts.hw_langs = [str(item) for item in (prior_experiment.get("hw_langs") or [])]
     is_ladder = any(name in layers.ABLATION_LADDER for name in opts.layers)
     if not opts.collect_only and prior_experiment.get("ablation_scheme") in (layers.ABLATION_SCHEME, layers.V2_ABLATION_SCHEME) and not is_ladder:
         raise SystemExit("ablation scheme mismatch: legacy full cannot overwrite a new ladder batch; use a new --exp-id")
@@ -339,13 +370,23 @@ def main(
                         or saved.get("max_conformance_runs") != opts.max_conformance_runs):
                     raise SystemExit(f"ablation layer settings mismatch for {name}; use a new --exp-id")
     opts.visibility = opts.visibility or "standard"
+    if not opts.collect_only and prior_experiment:
+        # Languages are a first-class dimension: silently adding or dropping an
+        # arm inside an existing batch would mix incomparable cells.
+        prior_langs = [str(item) for item in (prior_experiment.get("hw_langs") or [])]
+        if prior_langs != list(opts.hw_langs):
+            raise SystemExit(
+                "hardware language schedule mismatch with existing experiment "
+                f"(archived {prior_langs or ['<none>']} vs requested {list(opts.hw_langs) or ['<none>']}); "
+                "use a new --exp-id")
     if opts.repeats < 1 or opts.max_iters < 1:
         raise SystemExit("--repeats and --max-iters must be >= 1")
     if is_ladder and not opts.collect_only and opts.max_conformance_runs < 1:
         raise SystemExit("--max-conformance-runs must be >= 1 for the new ladder")
     if opts.sbt_lock and opts.jobs > 1 and shutil.which("flock") is None:
         raise SystemExit("flock(1) unavailable: use --no-sbt-lock --jobs 1 or install util-linux")
-    jobs = scheduling.expand_matrix(opts.models, opts.benchmarks, opts.repeats, opts.layers)
+    jobs = scheduling.expand_matrix(opts.models, opts.benchmarks, opts.repeats, opts.layers,
+                                    opts.hw_langs)
     if not ordered:
         jobs = scheduling.schedule_jobs(jobs, opts.seed)
     for job in jobs:
@@ -420,6 +461,7 @@ def main(
                 opts.profile_cache,
                 layers.job_run_flags(job),
                 opts.agent_forward,
+                job.get("hw_lang", ""),
             )
             print(f"[dry ] {name}: {shlex.join(argv_list)}")
         print(f"[dry ] experiment.yaml -> {exp_dir / 'experiment.yaml'} ({len(jobs)} runs scheduled)")

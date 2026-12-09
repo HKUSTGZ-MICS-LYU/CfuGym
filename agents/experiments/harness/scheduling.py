@@ -10,34 +10,63 @@ from agents.experiments.harness import naming
 from agents.experiments.harness import layers as layer_vocab
 
 
-def expand_matrix(models, benchmarks, repeats: int, layers=None) -> list[dict]:
+def expand_matrix(models, benchmarks, repeats: int, layers=None, hw_langs=None) -> list[dict]:
     """One entry per run (cell x repeat), repeat-major order before scheduling.
 
-    A cell is (layer, model, benchmark); ``layers`` defaults to the single
-    un-ablated ``full`` layer so the classic pass@k matrix is unchanged.
+    A cell is (layer, model, benchmark) and, when ``hw_langs`` is given, also the
+    hardware language; ``layers`` defaults to the single un-ablated ``full``
+    layer so the classic pass@k matrix is unchanged.  ``hw_langs`` defaults to
+    ``None``: no language dimension is scheduled, jobs carry no ``hw_lang`` key
+    and every run keeps its canonical name.
     """
     layer_names = list(layers) if layers else list(layer_vocab.DEFAULT_LAYERS)
+    langs = _normalize_langs(hw_langs)
     jobs = []
     for repeat in range(1, int(repeats) + 1):
         for model in models:
             for benchmark in benchmarks:
                 for layer in layer_names:
-                    jobs.append(
-                        {
-                            "model": model,
-                            "benchmark": benchmark,
-                            "repeat": repeat,
-                            "infra_retry": 0,
-                            "layer": layer,
-                            "ablation_flags": layer_vocab.layer_flags(layer),
-                            **({"visibility": layer_vocab.layer_visibility(layer),
-                                "conformance_mode": layer_vocab.ABLATION_LAYERS[layer]["conformance_mode"],
-                                "conformance_promote": False,
-                                "max_conformance_runs": 2}
-                               if layer in layer_vocab.ABLATION_LADDER else {}),
-                        }
-                    )
+                    base = {
+                        "model": model,
+                        "benchmark": benchmark,
+                        "repeat": repeat,
+                        "infra_retry": 0,
+                        "layer": layer,
+                        "ablation_flags": layer_vocab.layer_flags(layer),
+                        **({"visibility": layer_vocab.layer_visibility(layer),
+                            "conformance_mode": layer_vocab.ABLATION_LAYERS[layer]["conformance_mode"],
+                            "conformance_promote": False,
+                            "max_conformance_runs": 2}
+                           if layer in layer_vocab.ABLATION_LADDER else {}),
+                    }
+                    if not langs:
+                        jobs.append(base)
+                        continue
+                    # Languages are the innermost axis so the arms of one
+                    # model x benchmark land next to each other in an ordered
+                    # schedule instead of one language sweeping a whole repeat.
+                    for lang in langs:
+                        jobs.append({**base, "hw_lang": lang})
     return jobs
+
+
+def _normalize_langs(hw_langs) -> list[str]:
+    """Scheduled languages in the given order, duplicates removed.
+
+    An unknown name is a programming/CLI error, never a silently dropped arm:
+    a typo must not quietly turn a three-arm comparison into two.
+    """
+    if hw_langs is None:
+        return []
+    langs: list[str] = []
+    for value in hw_langs:
+        lang = naming.normalize_hw_lang(value)
+        if not lang:
+            raise ValueError(
+                f"unknown hardware language {value!r}; expected one of {', '.join(naming.HW_LANGS)}")
+        if lang not in langs:
+            langs.append(lang)
+    return langs
 
 
 def schedule_jobs(jobs: list[dict], seed: int) -> list[dict]:

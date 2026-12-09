@@ -23,15 +23,20 @@ differs from the pass@k matrix (``run_matrix.py``) and the ablation ladder
   run starts from a cache hit instead of paying 2 builds + 2 simulations.
   ``--raw`` ignores ``--models``/``--repeats``/``--layers`` and writes no
   experiment records; ``--profile-cache`` is forced to ``refresh``.
+* ``--hw-langs`` schedules the AgentCfu hardware language as a dimension
+  (``spinal,verilog,amaranth``): one cell and one run-name token (``hw-<lang>``)
+  per language, ``--hw-lang`` rendered by the harness and rejected after ``--``;
+  omitting it keeps canonical single-language run names.
 * Everything after a bare ``--`` is forwarded verbatim to
   ``agents/run_cfu_agent.py``, so that CLI's original parameters apply to
   every run (e.g. ``--skip-sim``, ``--skip-yosys``, ``--task``,
   ``--no-conformance``).  Flags the harness owns (``--embench``/
   ``--llm-config``/``--run-id``/``--max-iters``/``--visibility``/
-  ``--profile-cache``/``--workdir``/``--out-dir``) are rejected there, and in
-  ``--raw`` mode the pass-through must keep the measured builds, so
-  ``--skip-sim`` is refused too.  Express the owned ones through
-  ``--models``/``--max-iters``/``--visibility``/``--profile-cache``.
+  ``--profile-cache``/``--hw-lang``/``--workdir``/``--out-dir``) are rejected
+  there, and in ``--raw`` mode the pass-through must keep the measured builds,
+  so ``--skip-sim`` is refused too.  Express the owned ones through
+  ``--models``/``--max-iters``/``--visibility``/``--profile-cache``/
+  ``--hw-langs``.
   Ablation switches passed here are folded into each run's recorded ablation
   flags; ``--layers`` stays the way to schedule the capability ladder.
 

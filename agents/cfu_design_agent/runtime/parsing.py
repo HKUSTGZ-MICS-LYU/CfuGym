@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import re
 from typing import Any, Iterator
 
@@ -25,21 +26,49 @@ def _yaml_str(value: Any) -> str:
 
 
 _FENCED_DOCUMENT = re.compile(
-    r"```(?:json|yaml|yml)\s*\n(?P<body>.*?)```", re.IGNORECASE | re.DOTALL
+    r"```(?:json|yaml|yml)?\s*\n(?P<body>.*?)```", re.IGNORECASE | re.DOTALL
 )
 
 
-def document_candidates(text: str) -> Iterator[str]:
-    """Yield the response itself, then any fenced JSON/YAML block inside it.
+def _embedded_json_objects(text: str) -> list[str]:
+    """Extract top-level JSON objects embedded after prose, preferring the last."""
+    decoder = json.JSONDecoder()
+    found: list[str] = []
+    pos = 0
+    length = len(text)
+    while pos < length:
+        start = text.find("{", pos)
+        if start < 0:
+            break
+        try:
+            obj, end = decoder.raw_decode(text, start)
+        except json.JSONDecodeError:
+            pos = start + 1
+            continue
+        if isinstance(obj, dict):
+            found.append(text[start:end])
+            pos = end
+        else:
+            pos = start + 1
+    return list(reversed(found))
 
-    Models wrap a whole answer in ```yaml fences and add a prose preamble even
-    when told not to. The response is always tried first, so a clean answer is
-    unaffected; the fenced bodies are a compatibility fallback, never a rewrite
-    of the model's YAML.
+
+def document_candidates(text: str) -> Iterator[str]:
+    """Yield the response itself, fenced blocks, then embedded JSON objects.
+
+    Models wrap a whole answer in ```yaml fences or prepend a prose preamble
+    before an unfenced JSON object even when told not to. The response is
+    always tried first, so a clean answer is unaffected; fenced bodies and
+    strict ``json.JSONDecoder.raw_decode`` objects are compatibility fallbacks,
+    never a rewrite of the model's YAML.
     """
-    yield text
-    for match in _FENCED_DOCUMENT.finditer(text or ""):
+    raw = text or ""
+    yield raw
+    for match in _FENCED_DOCUMENT.finditer(raw):
         yield match.group("body")
+    for snippet in _embedded_json_objects(raw):
+        if snippet != raw:
+            yield snippet
 
 
 def parse_yaml_mapping(text: str) -> dict | None:

@@ -12,10 +12,110 @@ import re
 from datetime import datetime, timezone
 from pathlib import Path
 
-from agents.experiments.harness import classification, history, layers, metrics, parsing
+from agents.experiments.harness import classification, history, layers, metrics, naming, parsing
 from agents.cfu_design_agent.runtime import provenance, request_usage
 
 SUITE = "embench-iot"
+
+
+# --------------------------------------------------------------------------
+# Hardware language and --loop round ledger
+# --------------------------------------------------------------------------
+
+
+def observed_hw_lang(framework_run_dir: Path, cli: dict, report: dict, run_yaml: dict,
+                     warnings: list[str]) -> str:
+    """The hardware language this run's own artifacts record.
+
+    ``01_context/manifest.yaml`` is the earliest and most reliable surface (the
+    load_context stage writes it before any design work), then the report line
+    and the CLI line.  Both printed surfaces only name a NON-default language,
+    so "artifacts exist but carry no marker" means the agent default; a run that
+    left no artifacts at all stays ``unknown`` rather than being guessed.
+    """
+    manifest = parsing.load_yaml(framework_run_dir / "01_context" / "manifest.yaml",
+                                 warnings, "context manifest.yaml")
+    for value in (manifest.get("hw_lang"), report.get("hw_lang"), cli.get("hw_lang")):
+        lang = naming.normalize_hw_lang(value)
+        if lang:
+            return lang
+    return naming.DEFAULT_HW_LANG if (manifest or report or run_yaml) else "unknown"
+
+
+def _ledger_number(value):
+    return value if metrics._number(value) else None
+
+
+def collect_loop_rounds(framework_run_dir: Path, warnings: list[str]) -> dict:
+    """Read the ``--loop`` ledger (``12_review/optimization_rounds.yaml``).
+
+    These are per-round MEASURED values of the optimization loop, not the final
+    candidate's validated performance: a round can be measured and still lose,
+    and the delivered candidate is chosen separately.  A missing ledger (a run
+    without ``--loop``) is reported as ``loop_ledger: False`` with empty rounds,
+    never as a zero-gain loop.
+    """
+    data = parsing.load_yaml(framework_run_dir / "12_review" / "optimization_rounds.yaml",
+                             warnings, "optimization_rounds.yaml")
+    entries = data.get("rounds") if isinstance(data.get("rounds"), list) else []
+    rounds: list[dict] = []
+    for entry in entries:
+        if not isinstance(entry, dict):
+            continue
+        cost = entry.get("cost") if isinstance(entry.get("cost"), dict) else {}
+        rounds.append({
+            "round": entry.get("round"),
+            "target": str(entry.get("target") or ""),
+            "measured": bool(entry.get("measured")),
+            "validated": bool(entry.get("validated")),
+            "improved": bool(entry.get("improved")),
+            "speedup_x100": _ledger_number(entry.get("speedup_x100")),
+            "cfu_lut": _ledger_number(cost.get("lut")),
+            "cfu_ff": _ledger_number(cost.get("ff")),
+            "cfu_dsp": _ledger_number(cost.get("dsp")),
+        })
+    measured = [item for item in rounds if item["measured"]]
+    best_round = data.get("best_round")
+    best = next((item for item in measured if item["round"] == best_round), None)
+    if best is None and measured:
+        best = max(measured, key=lambda item: item["speedup_x100"] or -1)
+    first = measured[0] if measured else None
+    final = next((item for item in rounds if item["round"] == data.get("final_round")), None)
+
+    def delta(key: str):
+        if not (best and first):
+            return None
+        left, right = best.get(key), first.get(key)
+        if not (metrics._number(left) and metrics._number(right)):
+            return None
+        return left - right
+
+    return {
+        "loop_ledger": bool(data),
+        "loop_rounds": rounds,
+        "loop_rounds_total": len(rounds),
+        "loop_rounds_measured": len(measured),
+        "loop_best_round": best_round,
+        "loop_final_round": data.get("final_round"),
+        "loop_first_speedup_x100": first["speedup_x100"] if first else None,
+        "loop_best_speedup_x100": best["speedup_x100"] if best else None,
+        "loop_final_speedup_x100": final["speedup_x100"] if final else None,
+        "loop_first_cfu_lut": first["cfu_lut"] if first else None,
+        "loop_best_cfu_lut": best["cfu_lut"] if best else None,
+        "loop_gain_speedup_x100": delta("speedup_x100"),
+        "loop_gain_cfu_lut": delta("cfu_lut"),
+    }
+
+
+def empty_loop_rounds() -> dict:
+    """The loop fields of a run whose ledger must not be trusted (stale evidence)."""
+    return {
+        "loop_ledger": False, "loop_rounds": [], "loop_rounds_total": 0,
+        "loop_rounds_measured": 0, "loop_best_round": None, "loop_final_round": None,
+        "loop_first_speedup_x100": None, "loop_best_speedup_x100": None,
+        "loop_final_speedup_x100": None, "loop_first_cfu_lut": None,
+        "loop_best_cfu_lut": None, "loop_gain_speedup_x100": None, "loop_gain_cfu_lut": None,
+    }
 
 # --------------------------------------------------------------------------
 # Simulation attempts and verification failures
@@ -255,6 +355,9 @@ def collect_record(
                         "produced no status= line; run evidence ignored")
         run_yaml = {}
         report = {}
+    # Foreign evidence must not decide this attempt's language or loop history
+    # either; the scheduled values remain authoritative.
+    stale_ignored = bool(stale and not _has_status_line(stdout))
     embench = parsing.load_yaml(framework_run_dir / "10_validation/embench.yaml", warnings, "embench.yaml")
     cost_yaml = parsing.load_yaml(framework_run_dir / "11_cost/result.yaml", warnings, "cost result.yaml")
 
@@ -379,6 +482,19 @@ def collect_record(
         if scheduled != "unknown" and observed != scheduled:
             warnings.append(f"{key} mismatch: scheduled {scheduled} but artifacts recorded {observed}")
 
+    # Hardware language: a job that never scheduled one ran the agent default,
+    # so only an explicitly scheduled language can mismatch.
+    scheduled_lang_raw = job.get("hw_lang")
+    scheduled_lang = naming.normalize_hw_lang(scheduled_lang_raw) or naming.DEFAULT_HW_LANG
+    observed_lang = "unknown" if stale_ignored else observed_hw_lang(
+        framework_run_dir, cli, report, run_yaml, warnings)
+    if (naming.normalize_hw_lang(scheduled_lang_raw) and observed_lang in naming.HW_LANGS
+            and observed_lang != scheduled_lang):
+        warnings.append(
+            f"hw_lang mismatch: scheduled {scheduled_lang} but artifacts recorded {observed_lang}")
+    loop_rounds = empty_loop_rounds() if stale_ignored else collect_loop_rounds(
+        framework_run_dir, warnings)
+
     record: dict = {
         "exp_id": exp_id,
         "run_name": run_name,
@@ -388,6 +504,8 @@ def collect_record(
         "benchmark": job.get("benchmark", ""),
         "suite": SUITE,
         "layer": layer,
+        "hw_lang": scheduled_lang,
+        "hw_lang_observed": observed_lang,
         "ablation_scheme": job.get("ablation_scheme", "unknown"),
         **conformance_metadata,
         "ablation_flags": " ".join(expected_flags),
@@ -593,6 +711,7 @@ def collect_record(
             record[field] = record["failure"][field]
     record["historical_best_performance"] = history.best_speedup(record, framework_run_dir)
     record["episodes"] = classification.reconstruct_episodes(record, framework_run_dir)
+    record.update(loop_rounds)
     record["parse_warnings"] = "; ".join(warnings)
     record["pass_at_1"] = metrics._pass_flag(record, 1)
     record["pass_at_3"] = metrics._pass_flag(record, 3)

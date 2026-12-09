@@ -34,6 +34,17 @@ def materialize_experiment(opts) -> dict:
         )
         for name, entry in definitions.items()
     }
+    hw_langs = [str(item) for item in (getattr(opts, "hw_langs", ()) or [])]
+    lang_templates = {
+        lang: execution.build_argv(
+            opts.python, opts.conda_env, None, "<config>", "<benchmark>", "<run_name>",
+            opts.max_iters, opts.visibility, opts.profile_cache,
+            (),
+            [arg for arg in getattr(opts, "agent_args", ()) if arg not in layers.ABLATION_FLAG_NAMES],
+            lang,
+        )
+        for lang in hw_langs
+    }
     meta = {
         "ablation_scheme": layers.ABLATION_SCHEME if is_ladder else "full-flow-v1",
         "exp_id": opts.exp_id,
@@ -42,6 +53,9 @@ def materialize_experiment(opts) -> dict:
         "models": opts.models,
         "benchmarks": opts.benchmarks,
         "repeats": opts.repeats,
+        # Empty list means "no language dimension was scheduled": every run used
+        # the agent default and keeps its canonical run name.
+        "hw_langs": hw_langs,
         "max_iters": opts.max_iters,
         "attempt_budget": opts.max_iters,
         "temperature": opts.temperature,
@@ -62,6 +76,7 @@ def materialize_experiment(opts) -> dict:
         },
         "argv_template": templates[opts.layers[0]],
         "argv_templates_by_layer": templates,
+        **({"argv_templates_by_hw_lang": lang_templates} if lang_templates else {}),
         "agent_args": list(getattr(opts, "agent_args", ()) or ()),
         "layers": definitions,
     }
