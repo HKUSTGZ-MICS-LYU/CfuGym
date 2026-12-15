@@ -432,6 +432,32 @@ def _native_stage_loop(
     # chat completions otherwise). Fakes that only expose ``_chat_round`` keep
     # working unchanged.
     round_fn = getattr(client, "model_round", None) or client._chat_round
+    # A provider that cut a reply off at its output budget executed nothing, so
+    # this round can be asked again instead of failing the whole stage. The
+    # first re-ask is byte-identical; later ones carry one nudge to make the turn
+    # smaller. Bounded, and the count is reported like the tool-loop path.
+    recoveries = {"used": 0}
+    recovery_limit = llm_mod.LLM_ROUND_RECOVERY_LIMIT
+
+    def ask_round(payload: list[dict[str, Any]], tools_for_turn: list[dict[str, Any]]):
+        attempt_payload = payload
+        while True:
+            try:
+                return round_fn(sdk, attempt_payload, allow_tools=True, tools=tools_for_turn,
+                                response_format=None)
+            except (processes.ValidationCancelled, processes.ProcessTerminationError):
+                raise
+            except llm_mod.ResponseTerminalError as exc:
+                if (not llm_mod._recoverable_round_failure(exc)
+                        or recoveries["used"] >= recovery_limit):
+                    raise
+                recoveries["used"] += 1
+                llm_mod.note_round_recovery(exc, recovery=recoveries["used"],
+                                            limit=recovery_limit,
+                                            model=str(getattr(client, "model", "") or ""))
+                if recoveries["used"] >= 2:
+                    attempt_payload = [*attempt_payload, {
+                        "role": "user", "content": llm_mod.LLM_ROUND_RECOVERY_NUDGE}]
 
     def decide(s: _LoopState) -> dict[str, Any]:
         if s["model_turns"] >= model_turn_limit:
@@ -478,10 +504,8 @@ def _native_stage_loop(
                 "This is your last tool round. Make any remaining changes with the "
                 f"offered tools now; after this round only {submit_name} is available."
             )})
-        round_ = round_fn(
-            sdk, source_visibility.mask_model_payload(messages), allow_tools=True, tools=tools,
-            response_format=None,
-        )
+        round_ = ask_round(
+            source_visibility.mask_model_payload(messages), tools)
         messages = list(getattr(client, "_prepared_messages", messages))
         cached = getattr(round_, "cached_input_tokens", None)
         record_usage(current_stage(), round_.input_tokens, round_.output_tokens,

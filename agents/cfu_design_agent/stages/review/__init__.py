@@ -81,7 +81,10 @@ def review_and_route(state: CfuDesignState) -> CfuDesignState:
     target, optimization, raw_output = ("", {}, "")
     max_evals = int(state.get("max_evals", 0) or 0)
     measured_evals = evaluations.used(state)
-    if status == "complete" and max_evals and measured_evals >= max_evals:
+    if status == "complete" and state.get("stop_at_first_accept") and best_candidate:
+        optimization = {"continue": False, "source": "first_accept",
+                        "reason": "First accepted candidate saved; no post-accept exploration."}
+    elif status == "complete" and max_evals and measured_evals >= max_evals:
         optimization = {"continue": False, "source": "eval_budget",
                         "reason": f"evaluation budget exhausted ({measured_evals}/{max_evals})"}
     elif status == "complete":

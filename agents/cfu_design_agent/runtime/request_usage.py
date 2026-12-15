@@ -18,6 +18,7 @@ def load_request_usage(path: Path, warnings: list[str] | None = None, *, started
         return {}
     requests: dict[str, dict] = {}
     malformed = 0
+    rounds_recovered = 0
     try:
         with path.open(errors="replace") as handle:
             for line_no, line in enumerate(handle, 1):
@@ -29,6 +30,11 @@ def load_request_usage(path: Path, warnings: list[str] | None = None, *, started
                     continue
                 if not isinstance(event, dict):
                     malformed += 1
+                    continue
+                if event.get("event") == "round_recovery":
+                    # A round the provider cut off at its output budget and the
+                    # adapter re-asked. Counted for reporting; it is not a call.
+                    rounds_recovered += 1
                     continue
                 request_id = event.get("request_id")
                 if not isinstance(request_id, str) or not request_id:
@@ -105,4 +111,4 @@ def load_request_usage(path: Path, warnings: list[str] | None = None, *, started
             **{key: known[key] if requests and not missing[key] and not malformed else None for key in FIELDS},
             "known_usage": known, "missing_usage_requests": missing_requests,
             "missing_by_field": missing, "usage_complete": bool(requests) and not missing_requests and not malformed,
-            "malformed_events": malformed, "by_stage": by_stage}
+            "malformed_events": malformed, "round_recoveries": rounds_recovered, "by_stage": by_stage}

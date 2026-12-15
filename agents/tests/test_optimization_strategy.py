@@ -425,6 +425,15 @@ class TerminalIncumbentDeliveryTest(unittest.TestCase):
         perf = provenance.current_performance(final_state["gates"]["sim"], provenance.candidate_provenance(final_state))
         self.assertTrue(perf["performance_valid"])
 
+    def test_first_accept_saves_snapshot_without_planner(self):
+        with mock.patch.object(planner, '_choose_optimization', side_effect=AssertionError('extra exploration')):
+            update = review.review_and_route({**self.state, 'stop_at_first_accept': True})
+        self.assertEqual(update['status'], 'complete')
+        self.assertEqual(update['termination_reason'], 'ACCEPT')
+        self.assertEqual(update['best_candidate']['round'], 0)
+        self.assertEqual(update['gates']['review']['optimization']['source'], 'first_accept')
+        self.assertEqual(update['gates']['review']['next'], 'final_report')
+
     def test_loop_worse_passing_final_round_restores_selected_incumbent(self):
         from contextlib import nullcontext
         from agents.cfu_design_agent.flow import gates
@@ -457,6 +466,31 @@ class TerminalIncumbentDeliveryTest(unittest.TestCase):
         self.assertEqual((self.root / self.hw).read_text(), "class AgentCfu // round 0\n")
         self.assertEqual(final_state["gates"]["sim"]["speedup_x100"], 400)
         self.assertTrue(gates._is_complete(final_state))
+
+    def test_initial_candidate_does_not_inherit_later_repair_epoch(self):
+        from agents.cfu_design_agent.runtime import provenance
+
+        self.state.pop("repair_evidence_epoch")
+        for key in ("sim", "cost"):
+            self.state["gates"][key]["evidence_epoch"] = {}
+        self.state["gates"]["sim"]["performance_provenance"] = provenance.candidate_provenance(self.state)
+        self.candidate0 = planner._snapshot_candidate(self.state, self.round0)
+        failed = self._mutate_to_failed_round1()
+        failed["repair_evidence_epoch"] = {"validation_results": 5}
+        update = review.review_and_route(failed)
+        self.assertEqual(update["status"], "complete")
+        self.assertEqual(update["repair_evidence_epoch"], {})
+        self.assertEqual(update["gates"]["review"]["restored_delivery"], 0)
+
+    def test_inconsistent_snapshot_epoch_still_rejects_delivery(self):
+        # The stored sim proof belongs to epoch 1, not the candidate's epoch 2.
+        self.state["repair_evidence_epoch"] = {"validation_results": 2}
+        self.candidate0 = planner._snapshot_candidate(self.state, self.round0)
+        failed = self._mutate_to_failed_round1()
+        update = review.review_and_route(failed)
+        self.assertEqual(update["status"], "failed")
+        self.assertIn("provenance mismatch", update["gates"]["review"]["delivery_restore_error"])
+        self.assertEqual((self.root / self.hw).read_text(), "class AgentCfu // broken round 1\n")
 
     def test_corrupted_delivery_snapshot_rolls_back_and_keeps_failed_status(self):
         failed = self._mutate_to_failed_round1()

@@ -337,6 +337,65 @@ class StageExecutorTest(unittest.TestCase):
         self.assertEqual(saver.get_tuple({"configurable": {
             "thread_id": "test-stage-native-unique-1"}}).checkpoint["channel_values"]["total_calls"], 2)
 
+    def test_native_graph_reasks_a_round_the_provider_cut_off(self) -> None:
+        class CutOffClient(_RoundClient):
+            def __init__(self, turns, cut_offs, reason="max_output_tokens"):
+                super().__init__(turns)
+                self.cut_offs = cut_offs
+                self.reason = reason
+                self.payloads = []
+
+            def _chat_round(self, sdk, messages, *, allow_tools, tools, response_format):
+                self.payloads.append(list(messages))
+                if self.cut_offs > 0:
+                    self.cut_offs -= 1
+                    raise llm.IncompleteResponseError(
+                        self.reason,
+                        {"input_tokens": 1, "output_tokens": 2, "total_tokens": 3})
+                return super()._chat_round(sdk, messages, allow_tools=allow_tools,
+                                           tools=tools, response_format=response_format)
+
+        client = CutOffClient([("", [("submit_stage", {"delivery": "done",
+                                                      "design_type": "complete"})])], 2)
+        executor, _calls = self._executor()
+        output = executor.execute(
+            {}, object(),
+            self._request(stage="implement", tools_enabled=True, native_tool_loop=True,
+                          submit_stage=mock.Mock(return_value=True)),
+            client=client,
+        )
+        # The stage completes instead of dying on a provider cut-off, and the
+        # partial reply was never executed: only the submit ran.
+        self.assertIsNotNone(output.result.accepted_submit)
+        self.assertEqual(len(client.payloads), 3)
+        self.assertEqual(client.payloads[0], client.payloads[1])
+        nudges = [m for m in client.payloads[2]
+                  if m.get("content") == llm.LLM_ROUND_RECOVERY_NUDGE]
+        self.assertEqual(len(nudges), 1)
+        self.assertEqual([c["name"] for c in output.tool_calls], ["submit_stage"])
+
+    def test_native_graph_does_not_reask_a_provider_refusal(self) -> None:
+        class RefusingClient(_RoundClient):
+            def __init__(self, turns):
+                super().__init__(turns)
+                self.payloads = []
+
+            def _chat_round(self, sdk, messages, *, allow_tools, tools, response_format):
+                self.payloads.append(list(messages))
+                raise llm.IncompleteResponseError("content_filter", None)
+
+        client = RefusingClient([("", [("submit_stage", {"delivery": "done",
+                                                       "design_type": "complete"})])])
+        executor, _calls = self._executor()
+        with self.assertRaises(llm.IncompleteResponseError):
+            executor.execute(
+                {}, object(),
+                self._request(tools_enabled=True, native_tool_loop=True,
+                              submit_stage=mock.Mock(return_value=True)),
+                client=client,
+            )
+        self.assertEqual(len(client.payloads), 1)
+
     def test_native_graph_echoes_provider_reasoning_on_followup_tool_turn(self) -> None:
         reasoning = "  provider reasoning must round-trip exactly \n"
         client = _RoundClient([

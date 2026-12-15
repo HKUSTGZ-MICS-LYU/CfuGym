@@ -78,6 +78,18 @@ class RequestAttributionTest(unittest.TestCase):
             self.assertEqual(usage["output_tokens"], 10)
             self.assertEqual(usage["total_tokens"], 115)
 
+    def test_round_recoveries_are_counted_but_not_billed_as_calls(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "request_audit.jsonl"
+            events = audit_events(2)
+            events.insert(2, {"event": "round_recovery",
+                              "metadata": {"recovery": 1, "stage": "implement"}})
+            put_audit(path, events)
+            usage = request_usage.load_request_usage(path)
+            self.assertEqual(usage["calls"], 2)
+            self.assertEqual(usage["round_recoveries"], 1)
+            self.assertEqual(usage["total_tokens"], 224)
+
     def test_failed_request_unknown_usage_is_missing_not_zero(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "request_audit.jsonl"

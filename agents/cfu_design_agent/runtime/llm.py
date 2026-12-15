@@ -55,6 +55,20 @@ LLM_REQUEST_RETRY_INITIAL_SECONDS = 5
 LLM_REQUEST_RETRY_MAX_SECONDS = 60
 LLM_RATE_LIMIT_RETRY_INITIAL_SECONDS = 60
 LLM_RATE_LIMIT_RETRY_MAX_SECONDS = 300
+# A reply cut off at the output budget is a provider-side event, not a design
+# decision, and its partial output is never executed. Measured on
+# emb19-vivado-sweep-r3-main: the same request body completes on one attempt and
+# overruns on the next (Qwen, reasoning effort high, 6/7 replays completed), so
+# the same round is asked again instead of failing the whole stage. Bounded so a
+# model that always overruns still fails instead of burning the round budget.
+LLM_ROUND_RECOVERY_LIMIT = 3
+LLM_ROUND_RECOVERY_REASONS = frozenset({"max_output_tokens", "max_tokens"})
+LLM_ROUND_RECOVERY_NUDGE = (
+    "Your previous reply was cut off at the output limit and produced no usable "
+    "tool call. Keep this turn small: reason briefly, then either issue one tool "
+    "call that moves the work forward or submit the stage deliverable. Do not "
+    "restate analysis you already completed."
+)
 # Injected before the forced final turn so the model stops exploring and emits
 # the deliverable instead of narrating what it would read next. The rung passes
 # its own deliverable description (a patch block, an analysis mapping, ...).
@@ -125,6 +139,10 @@ def _is_rate_limit_error(exc: Exception) -> bool:
 def _is_retryable_request_error(exc: Exception) -> bool:
     """Retry transient transport/throughput failures, never arbitrary input 400s."""
     if isinstance(exc, ResponseTerminalError):
+        # A terminal response (including a stream that ended without its last
+        # event) is never silently re-sent here: it may already have spent a
+        # large output budget. Tool loops recover it at round level instead,
+        # where the number of re-asks is bounded and visible.
         return False
     text = _request_error_text(exc)
     if re.search(r"insufficient_quota|billing_hard_limit_reached|"
@@ -146,10 +164,17 @@ def _is_retryable_request_error(exc: Exception) -> bool:
         return True
     # A gateway can wrap its own truncated upstream response in a generic APIError.
     # Do not mistake TransferEncodingError's internal '400' for invalid user input.
+    # Only wording that names a transport failure qualifies: a bare "upstream
+    # error" can still be this adapter's own 400 for invalid input.
     return bool(re.search(
         r"\bTransferEncodingError\b|\bResponse payload is not completed\b|"
         r"Not enough data to satisfy transfer length header|"
-        r"peer closed connection without sending complete message body",
+        r"peer closed connection without sending complete message body|"
+        # Mid-stream failures raised by this adapter (a failed SSE terminal
+        # event) and the usual reverse-proxy wording for the same thing.
+        r"\bresponses stream error\b|"
+        r"\b(?:bad gateway|gateway time ?out|service (?:temporarily )?unavailable)\b|"
+        r"\boverloaded\b|\bconnection (?:reset|aborted|closed)\b",
         text, re.IGNORECASE))
 
 
@@ -444,6 +469,10 @@ class LlmResult:
     # Tool-calling transcript for a bounded agent loop (see complete_with_tools).
     tool_calls: tuple[dict[str, Any], ...] = ()
     tool_rounds: int = 0
+    # Rounds re-asked because the provider cut the reply off at its output
+    # budget. Counted so a run can report that the reply needed another ask
+    # instead of failing the stage (see LLM_ROUND_RECOVERY_LIMIT).
+    round_recoveries: int = 0
     # Set when a requested tool loop could not run and the call degraded to a
     # plain completion, so the rung knows the model was left without tools.
     degraded_reason: str = ""
@@ -1157,6 +1186,35 @@ class IncompleteResponseError(ResponseTerminalError):
         super().__init__(f"Responses status=incomplete reason={reason}")
 
 
+def note_round_recovery(exc: Exception, *, recovery: int, limit: int, model: str) -> None:
+    """Record one re-asked round and tell the operator, never the transcript."""
+    request_audit.record_event("round_recovery", {
+        "stage": current_stage(), "model": model,
+        "reason": getattr(exc, "reason", ""), "usage": getattr(exc, "usage", None),
+        "recovery": recovery, "limit": limit, "nudged": recovery == 2,
+    })
+    _emit_notice(
+        "llm.round_recovery",
+        f"reply ended incomplete ({getattr(exc, 'reason', '') or 'unknown'}); "
+        f"re-asking this round {recovery}/{limit}",
+        recovery=recovery, limit=limit,
+    )
+
+
+def _recoverable_round_failure(exc: Exception) -> bool:
+    """A round whose reply was cut off can simply be asked again.
+
+    Only failures that executed nothing qualify: the provider stopped at its
+    output budget, or the stream ended without a terminal event. A provider
+    refusal or a malformed request must still fail the stage.
+    """
+    if isinstance(exc, ResponseStreamEOFError):
+        return True
+    if isinstance(exc, IncompleteResponseError):
+        return str(getattr(exc, "reason", "") or "") in LLM_ROUND_RECOVERY_REASONS
+    return False
+
+
 def _reject_incomplete(response: Any, *, event_incomplete: bool = False) -> None:
     if event_incomplete or str(getattr(response, "status", "") or "") == "incomplete":
         details = getattr(response, "incomplete_details", None)
@@ -1376,6 +1434,9 @@ class OpenAiTextClient:
         # Compaction that applied to the most recent round, so a result can
         # report that the model saw a shortened transcript.
         self._last_compaction: dict[str, Any] = {}
+        # Rounds re-asked because the provider cut the last reply off at its
+        # output budget (see LLM_ROUND_RECOVERY_LIMIT).
+        self._last_round_recovery = 0
         # Emit the "nearly full" notice once per climb above 80%, not per round.
         self._context_warned = False
         self._last_request_id: str | None = None
@@ -1592,6 +1653,7 @@ class OpenAiTextClient:
         max_calls_per_round: int = DEFAULT_MAX_TOOL_CALLS_PER_ROUND,
         max_total_calls: int = DEFAULT_MAX_TOOL_CALLS,
         max_tool_retries: int = DEFAULT_MAX_TOOL_RETRIES,
+        round_recovery_limit: int = LLM_ROUND_RECOVERY_LIMIT,
         fallback: str = "",
         response_format: dict[str, Any] | None = None,
         deliverable_hint: str = "",
@@ -1638,12 +1700,14 @@ class OpenAiTextClient:
         nudges = 0
         max_nudges = 1 if nudge_on_tool_intent else 0
         empty_retries = 0
+        round_recoveries = 0
+        recovery_limit = max(0, int(round_recovery_limit))
         max_tool_rounds = max(0, int(max_rounds))
         round_cap = max(1, int(max_calls_per_round))
         total_cap = max(0, int(max_total_calls))
         mode = "chat+tools" if max_tool_rounds > 0 else "chat"
 
-        for iteration in range(max_tool_rounds + retry_limit + 3):
+        for iteration in range(max_tool_rounds + retry_limit + 3 + recovery_limit):
             budget_exhausted = bool(total_cap) and total_calls >= total_cap
             correction = corrective_turn
             corrective_turn = False
@@ -1659,8 +1723,25 @@ class OpenAiTextClient:
                     tools=tools,
                     response_format=response_format if not allow_tools else None,
                 )
-            except (processes.ValidationCancelled, processes.ProcessTerminationError, ResponseTerminalError):
+            except (processes.ValidationCancelled, processes.ProcessTerminationError):
                 raise
+            except ResponseTerminalError as exc:
+                if not _recoverable_round_failure(exc) or round_recoveries >= recovery_limit:
+                    raise
+                # The partial reply is discarded, never executed, and ``messages``
+                # is untouched, so the first recovery re-asks the identical
+                # request. Later attempts carry one nudge to make the turn
+                # smaller, because repeating the same overrun would only burn
+                # more output tokens.
+                round_recoveries += 1
+                self._last_round_recovery = round_recoveries
+                note_round_recovery(exc, recovery=round_recoveries,
+                                    limit=recovery_limit, model=self.model)
+                if round_recoveries == 2:
+                    # One nudge only: repeating it would stack identical user
+                    # turns and spend the very budget it is trying to save.
+                    messages.append({"role": "user", "content": LLM_ROUND_RECOVERY_NUDGE})
+                continue
             except Exception as exc:
                 if not allow_tools:
                     raise
@@ -1735,6 +1816,7 @@ class OpenAiTextClient:
                         extra_keys=round_.extra_keys,
                         tool_calls=tuple(transcript),
                         tool_rounds=tool_rounds,
+                        round_recoveries=round_recoveries,
                         fallback_reason=self._responses_fallback_reason,
                         context_compaction=dict(self._last_compaction),
                     )

@@ -35,6 +35,18 @@ def events():
             SimpleNamespace(type="response.completed", response=response())]
 
 
+def incomplete_events(reason="max_output_tokens"):
+    """A terminal event whose reply was cut off before any usable output."""
+    resp = SimpleNamespace(status="incomplete", output=[], output_text="",
+                           incomplete_details=SimpleNamespace(reason=reason), usage=None)
+    return [SimpleNamespace(type="response.incomplete", response=resp)]
+
+
+def function_tool():
+    return [{"type": "function", "function": {
+        "name": "read_file", "parameters": {"type": "object", "properties": {}}}}]
+
+
 class Endpoint:
     def __init__(self, script):
         self.script = list(script)
@@ -174,6 +186,48 @@ class UpstreamTest(unittest.TestCase):
         self.assertEqual(sdk.responses.calls[0], sdk.responses.calls[1])
         self.assertEqual(sdk.chat.completions.calls, [])
         self.assertEqual(self.ledger()[1]["error"]["error_kind"], "transient")
+
+    def test_output_budget_cutoff_reasks_the_same_round(self):
+        sdk = self.sdk([iter(incomplete_events()), iter(events())])
+        with mock.patch("openai.OpenAI", return_value=sdk), \
+                request_audit.use_request_audit(self.root, self.workdir):
+            result = self.client().complete_with_tools(
+                "s", "u", tools=function_tool(),
+                tool_runner=mock.Mock(return_value="ok"))
+        self.assertEqual(result.text, "DONE")
+        self.assertEqual(result.round_recoveries, 1)
+        # The first re-ask is byte-identical: nothing was executed and the
+        # transcript is untouched, so only the provider's dice changed.
+        self.assertEqual(sdk.responses.calls[0], sdk.responses.calls[1])
+        recovery = [r for r in self.ledger() if r["event"] == "round_recovery"]
+        self.assertEqual(len(recovery), 1)
+        self.assertEqual(recovery[0]["metadata"]["recovery"], 1)
+        self.assertFalse(recovery[0]["metadata"]["nudged"])
+
+    def test_recovery_nudge_is_added_once_and_then_bounded(self):
+        streams = [iter(incomplete_events()) for _ in range(1 + llm.LLM_ROUND_RECOVERY_LIMIT)]
+        sdk = self.sdk(streams)
+        with mock.patch("openai.OpenAI", return_value=sdk), \
+                request_audit.use_request_audit(self.root, self.workdir):
+            with self.assertRaises(llm.IncompleteResponseError):
+                self.client().complete_with_tools(
+                    "s", "u", tools=function_tool(),
+                    tool_runner=mock.Mock(return_value="ok"))
+        self.assertEqual(len(sdk.responses.calls), 1 + llm.LLM_ROUND_RECOVERY_LIMIT)
+        nudges = [sum(1 for m in call["input"] if m.get("content") == llm.LLM_ROUND_RECOVERY_NUDGE)
+                  for call in sdk.responses.calls]
+        # Verbatim first, then exactly one nudge: stacking it would spend the
+        # budget the nudge is meant to protect.
+        self.assertEqual(nudges, [0, 0, 1, 1])
+
+    def test_provider_refusal_is_not_reasked(self):
+        sdk = self.sdk([iter(incomplete_events("content_filter")), iter(events())])
+        with mock.patch("openai.OpenAI", return_value=sdk), \
+                request_audit.use_request_audit(self.root, self.workdir):
+            with self.assertRaises(llm.IncompleteResponseError):
+                self.client().complete_with_tools(
+                    "s", "u", tools=function_tool(), tool_runner=mock.Mock())
+        self.assertEqual(len(sdk.responses.calls), 1)
 
     def test_chat_stream_truncation_retries_in_chat(self):
         broken = BrokenStream(error(TRUNCATED))

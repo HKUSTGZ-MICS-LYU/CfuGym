@@ -293,6 +293,9 @@ def restore_delivered_candidate(state: dict[str, Any], candidate: dict[str, Any]
 
         update: dict[str, Any] = {key: deepcopy(saved[key]) for key in RESTORE_KEYS if key in saved}
         update.update({key: deepcopy(delivery[key]) for key in DELIVERY_STATE_KEYS if key in delivery})
+        # Before the first repair this key is absent, which candidate_provenance
+        # stamps as {}. Never inherit the failed exploration's later epoch.
+        update.setdefault("repair_evidence_epoch", {})
         restored_gates = {
             key: deepcopy(value)
             for key, value in (manifest.get("gates") or {}).items()

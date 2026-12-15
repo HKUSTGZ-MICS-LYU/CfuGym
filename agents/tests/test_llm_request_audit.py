@@ -280,6 +280,7 @@ class LlmRequestAuditTest(unittest.TestCase):
 
     def test_incomplete_responses_never_execute_tools_or_fallback(self) -> None:
         from unittest import mock
+        from agents.cfu_design_agent.runtime import llm
         from agents.cfu_design_agent.runtime.llm import IncompleteResponseError
         for stream in (False, True):
             for reason in ("max_output_tokens", "content_filter"):
@@ -291,11 +292,12 @@ class LlmRequestAuditTest(unittest.TestCase):
                                                usage=SimpleNamespace(input_tokens=10, output_tokens=20, total_tokens=30))
                     events = [SimpleNamespace(type="response.output_item.done", item=call),
                               SimpleNamespace(type="response.incomplete", response=response)]
-                    create = mock.Mock(return_value=iter(events) if stream else response)
+                    create = mock.Mock(side_effect=lambda **_: iter(events) if stream else response)
                     chat = mock.Mock(side_effect=AssertionError("unexpected chat fallback"))
                     sdk = SimpleNamespace(responses=SimpleNamespace(create=create),
                                           chat=SimpleNamespace(completions=SimpleNamespace(create=chat)))
                     runner = mock.Mock()
+                    start = len(self._events())
                     with mock.patch("openai.OpenAI", return_value=sdk):
                         with request_audit.use_request_audit(self.run_root, self.workdir):
                             with self.assertRaises(IncompleteResponseError) as caught:
@@ -304,16 +306,27 @@ class LlmRequestAuditTest(unittest.TestCase):
                                     tool_runner=runner)
                     self.assertEqual(caught.exception.reason, reason)
                     self.assertEqual(caught.exception.status, "incomplete")
-                    create.assert_called_once()
+                    # An output-budget cut-off is re-asked a bounded number of
+                    # times; a provider refusal is not. Neither ever executes the
+                    # partial tool call or falls back to chat.
+                    expected_calls = 1 + (llm.LLM_ROUND_RECOVERY_LIMIT
+                                          if reason == "max_output_tokens" else 0)
+                    self.assertEqual(create.call_count, expected_calls)
                     runner.assert_not_called()
                     chat.assert_not_called()
-                    error = self._events()[-1]["error"]
+                    emitted = self._events()[start:]
+                    recoveries = [e for e in emitted if e.get("event") == "round_recovery"]
+                    self.assertEqual(len(recoveries), expected_calls - 1)
+                    self.assertEqual([e["metadata"]["recovery"] for e in recoveries],
+                                     list(range(1, expected_calls)))
+                    error = [e for e in emitted if e.get("event") == "error"][-1]["error"]
                     self.assertIn(reason, error["message"])
                     self.assertEqual(error["usage"], {"input_tokens": 10, "output_tokens": 20, "total_tokens": 30})
                     self.assertEqual(error["response_status"], "incomplete")
 
-    def test_nonempty_responses_eof_is_not_accepted_or_retried(self) -> None:
+    def test_nonempty_responses_eof_is_never_accepted_as_a_reply(self) -> None:
         from unittest import mock
+        from agents.cfu_design_agent.runtime import llm
         from agents.cfu_design_agent.runtime.llm import ResponseStreamEOFError
         for tools in (False, True):
             with self.subTest(tools=tools):
@@ -321,7 +334,7 @@ class LlmRequestAuditTest(unittest.TestCase):
                                        name="edit", arguments='{}')
                 event = (SimpleNamespace(type="response.output_item.added", item=call) if tools else
                          SimpleNamespace(type="response.output_text.delta", delta="partial answer"))
-                create = mock.Mock(return_value=iter([event]))
+                create = mock.Mock(side_effect=lambda **_: iter([event]))
                 chat = mock.Mock(side_effect=AssertionError("unexpected fallback"))
                 sdk = SimpleNamespace(responses=SimpleNamespace(create=create),
                                       chat=SimpleNamespace(completions=SimpleNamespace(create=chat)))
@@ -334,7 +347,14 @@ class LlmRequestAuditTest(unittest.TestCase):
                                 client.complete_with_tools("s", "u", tools=[{"type": "function", "function": {"name": "edit"}}], tool_runner=runner)
                             else:
                                 client.complete("s", "u", fallback="")
-                create.assert_called_once()
+                # A partial stream is never accepted and no tool runs. A tool
+                # loop re-asks the round a bounded number of times, because the
+                # stream ended before its terminal event; a single-shot call
+                # fails immediately and never re-sends spent output.
+                if tools:
+                    self.assertEqual(create.call_count, 1 + llm.LLM_ROUND_RECOVERY_LIMIT)
+                else:
+                    create.assert_called_once()
                 chat.assert_not_called()
                 runner.assert_not_called()
                 self.assertEqual(self._events()[-1]["error"]["type"], "ResponseStreamEOFError")

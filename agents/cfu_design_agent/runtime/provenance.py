@@ -51,15 +51,20 @@ def candidate_provenance(state: dict[str, Any]) -> dict[str, Any]:
     Callers may append ``snapshot``, ``version``, ``sha256`` and ``log_paths``
     from real artifact references; no synthetic snapshot identifiers are needed.
     """
+    return assemble_provenance(state, dependencies.input_fingerprints(state)["sim"], compiled_products(state))
+
+
+def assemble_provenance(state: dict[str, Any], sim_input: str, products: dict) -> dict[str, Any]:
+    """Use the same identity fields for live inputs and independently checked archives."""
     gates = state.get("gates") or {}
     hw, sw = gates.get("implementation_hw") or {}, gates.get("implementation_sw") or {}
     hashes = {key: value for key, value in {
         "hardware": hw.get("candidate_hash"), "software": sw.get("candidate_hash"),
         "isa": sw.get("isa_hash"),
     }.items() if value}
-    return {"input_sha256": dependencies.input_fingerprints(state)["sim"], "candidate_hashes": hashes,
+    return {"input_sha256": sim_input, "candidate_hashes": hashes,
             "evidence_epoch": dict(state.get("repair_evidence_epoch") or {}),
-            "compiled_products": compiled_products(state)}
+            "compiled_products": products}
 
 
 def observation_is_valid(sim: dict[str, Any]) -> bool:

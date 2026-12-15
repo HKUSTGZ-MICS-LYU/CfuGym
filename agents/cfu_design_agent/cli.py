@@ -257,6 +257,8 @@ def build_parser() -> argparse.ArgumentParser:
         "remain, review explores hardware, software or append-only ISA rounds. "
         "Premature stops are reconsidered once; patience and total budget bound exploration.",
     )
+    parser.add_argument("--stop-at-first-accept", action="store_true",
+                        help="Keep loop evidence and repair budgets, but finish after the first accepted snapshot.")
     parser.add_argument("--loop-policy", choices=("explore", "conservative"), default="explore",
                         help="Explore reconsiders a stop once and allows append-only ISA extensions (default).")
     parser.add_argument("--loop-objective", choices=("performance", "cost", "balanced", "pareto"),
@@ -459,6 +461,7 @@ def main(argv: list[str] | None = None) -> int:
         "max_conformance_runs": args.max_conformance_runs,
         "isa_contract": not args.no_isa_contract,
         "loop_optimize": args.loop_optimize,
+        "stop_at_first_accept": args.stop_at_first_accept,
         "loop_policy": args.loop_policy,
         "loop_objective": args.loop_objective,
         "loop_parent": args.loop_parent,
@@ -699,6 +702,8 @@ def _print_token_summary(final_state: CfuDesignState) -> None:
                  "total": audit["total_tokens"]}
         print(f"request_usage_missing={audit['missing_usage_requests']}")
         print(f"request_usage_known={audit['known_usage']}")
+        if audit.get("round_recoveries"):
+            print(f"request_round_recoveries={audit['round_recoveries']}")
     if usage:
         print()
         print("token_usage:")

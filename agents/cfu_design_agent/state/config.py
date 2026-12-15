@@ -38,6 +38,7 @@ class RunConfig(TypedDict, total=False):
     stream_llm: bool
     max_output_tokens: int
     loop_optimize: bool
+    stop_at_first_accept: bool
     loop_policy: str
     loop_objective: Literal["performance", "cost", "balanced", "pareto"]
     loop_parent: Literal["incumbent", "current"]
