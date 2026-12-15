@@ -95,7 +95,8 @@ def _run_check(
         stderr = exc.stderr or ""
         stdout_full = tools.filter_output(stdout) if isinstance(stdout, str) else ""
         stderr_full = tools.filter_output(stderr) if isinstance(stderr, str) else ""
-        timeout_message = f"command timed out after {timeout}s"
+        phase = getattr(exc, 'phase', '')
+        timeout_message = f"command timed out after {exc.timeout}s" + (f" ({phase})" if phase else "")
         result = {
             "command": " ".join(argv),
             "cwd": str(toolbox.workdir),
@@ -103,6 +104,7 @@ def _run_check(
             "stdout_tail": stdout_full[-2000:],
             "stderr_tail": (stderr_full + "\n" + timeout_message).strip()[-2000:],
             "timed_out": True,
+            **({"timeout_phase": phase, "sbt_timing": exc.sbt_timing} if phase else {}),
             "_stdout_full": stdout_full,
             "_stderr_full": (stderr_full + "\n" + timeout_message).strip(),
         }

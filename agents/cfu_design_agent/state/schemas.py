@@ -35,6 +35,8 @@ class CommandResult(TypedDict, total=False):
     # Validation-ladder rung that produced this result: hw_build/sw_build/sim.
     rung: str
     timed_out: bool
+    timeout_phase: str
+    sbt_timing: dict[str, float]
     failure_observation: FailureObservation
 
 

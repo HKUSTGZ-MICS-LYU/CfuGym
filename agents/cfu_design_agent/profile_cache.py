@@ -171,7 +171,10 @@ def build_key(
         from .benchmark import embench
 
         measurement_protocol = embench.MEASUREMENT_PROTOCOL
+    from .runtime import isolated_sim
+    protocol = isolated_sim.protocol()
     inputs: dict[str, Any] = {
+        **({'sim_protocol': protocol} if protocol else {}),
         "key_version": KEY_VERSION,
         "measurement_protocol": measurement_protocol,
         "benchmark": benchmark,
