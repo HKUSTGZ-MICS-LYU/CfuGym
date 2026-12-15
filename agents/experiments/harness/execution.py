@@ -149,9 +149,14 @@ def archive_stale_run_dir(path: Path) -> Path | None:
     return target
 
 
+def wall_deadline(record: dict) -> bool:
+    return (record.get("infra") or {}).get("infra_reason") == "harness wall-clock timeout"
+
+
 def execute_one(job: dict, opts, exp_dir: Path, configs: dict, shim_dir: Path | None, lock_env: dict) -> list[dict]:
     """Run one matrix entry (with its infra retries); return its records."""
     records = []
+    strict = getattr(opts, "stop_on_deadline", False)
     infra_retry = int(job.get("infra_retry", 0))
     while True:
         run_name = naming.job_run_name(job, opts.exp_id, opts.max_iters, infra_retry)
@@ -166,20 +171,36 @@ def execute_one(job: dict, opts, exp_dir: Path, configs: dict, shim_dir: Path | 
             getattr(opts, "agent_forward", ()),
             job.get("hw_lang", ""),
         )
-        (run_dir / "cmd.txt").write_text(shlex.join(argv) + "\n")
-
         existing = run_dir / "record.json"
         if existing.exists() and not opts.force:
             try:
                 prior = json.loads(existing.read_text())
             except (OSError, json.JSONDecodeError):
                 prior = {}
+            # Preserve each recorded attempt (including the first deadline) on
+            # paired runs. A retry may already have succeeded before interruption.
+            if ((strict or job.get("ablation_scheme") == layers.ISA_PAIR_SCHEME)
+                    and (prior.get("infra") or {}).get("infra")):
+                print(f"[skip] {run_name} (recorded infrastructure attempt)")
+                records.append(prior)
+                if (strict and wall_deadline(prior)) or infra_retry >= opts.infra_retries:
+                    return records
+                infra_retry += 1
+                continue
             if prior.get("terminal") and prior.get("status") in {"complete", "failed", "blocked"}:
                 if not (prior.get("infra") or {}).get("infra"):
                     print(f"[skip] {run_name} (already {prior.get('status')})")
                     records.append(prior)
                     return records
 
+        if strict and not existing.exists() and (run_dir / 'cmd.txt').exists():
+            # Keep the original command and logs for interrupted, unscored attempts.
+            interrupted = run_dir / datetime.now(timezone.utc).strftime('interrupted-%Y%m%dT%H%M%S%fZ')
+            interrupted.mkdir()
+            for filename in ('cmd.txt', 'stdout.log', 'stderr.log'):
+                if (run_dir / filename).is_file():
+                    shutil.copy2(run_dir / filename, interrupted / filename)
+        (run_dir / "cmd.txt").write_text(shlex.join(argv) + "\n")
         archived = archive_stale_run_dir(framework_run_dir)
         if archived is not None:
             print(f"[warn] {run_name}: moved a pre-existing framework run dir aside "
@@ -204,6 +225,8 @@ def execute_one(job: dict, opts, exp_dir: Path, configs: dict, shim_dir: Path | 
             flush=True,
         )
 
+        if strict and (meta.get("timed_out") or wall_deadline(record)):
+            return records
         if (record.get("infra") or {}).get("infra") and infra_retry < opts.infra_retries:
             infra_retry += 1
             kind = (record.get("infra") or {}).get("infra_kind") or "infra_error"
@@ -243,7 +266,7 @@ def preflight(opts, configs: dict, shim_dir: Path | None, lock_env: dict) -> dic
         ok = meta.get("exit_code") == 0 and "api-status=OK" in text
         results[model] = {"ok": ok, "exit_code": meta.get("exit_code"), "argv": argv}
         print(f"[preflight] {model}: {'OK' if ok else 'FAILED'}")
-        if not ok and not opts.skip_preflight_ok:
+        if not ok and not opts.allow_preflight_fail:
             raise SystemExit(
                 f"preflight failed for {model} ({info['config']}); "
                 "fix the config/API key or rerun with --allow-preflight-fail."

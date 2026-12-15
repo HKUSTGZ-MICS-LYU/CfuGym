@@ -9,7 +9,7 @@ from agents.experiments.harness import execution, layers, metrics
 
 
 def materialize_experiment(opts) -> dict:
-    is_ladder = any(name in layers.ABLATION_LADDER for name in opts.layers)
+    scheme = layers.fixed_scheme(opts.layers)
     extra_flags = [arg for arg in getattr(opts, "agent_args", ()) if arg in layers.ABLATION_FLAG_NAMES]
     definitions = {}
     for name in opts.layers:
@@ -19,7 +19,7 @@ def materialize_experiment(opts) -> dict:
             "adds": entry["adds"],
             "visibility": layers.layer_visibility(name, opts.visibility),
         }
-        if name in layers.ABLATION_LADDER:
+        if scheme:
             definitions[name].update(
                 conformance_mode=entry["conformance_mode"],
                 conformance_promote=False,
@@ -46,7 +46,7 @@ def materialize_experiment(opts) -> dict:
         for lang in hw_langs
     }
     meta = {
-        "ablation_scheme": layers.ABLATION_SCHEME if is_ladder else "full-flow-v1",
+        "ablation_scheme": scheme or "full-flow-v1",
         "exp_id": opts.exp_id,
         "created_at": datetime.now(timezone.utc).isoformat(),
         "estimand": metrics.ESTIMAND_HELP,
@@ -61,10 +61,11 @@ def materialize_experiment(opts) -> dict:
         "temperature": opts.temperature,
         "conda_env": opts.conda_env,
         "python": opts.python,
-        "visibility": "per-layer" if is_ladder else opts.visibility,
+        "visibility": "per-layer" if scheme else opts.visibility,
         "profile_cache": opts.profile_cache,
         "jobs": opts.jobs,
         "timeout": opts.timeout,
+        "stop_on_deadline": getattr(opts, "stop_on_deadline", False),
         "seed": opts.seed,
         "infra_retries": opts.infra_retries,
         "infra_backoff": opts.infra_backoff,

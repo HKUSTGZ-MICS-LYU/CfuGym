@@ -33,6 +33,7 @@ from agents.experiments.harness import (
     layers,
     locking,
     naming,
+    presets,
     raw,
     reporting,
     scheduling,
@@ -138,15 +139,20 @@ def build_parser(
     parser.add_argument("--models", default=",".join(default_models), help="Comma list of agents/llm_configs config names.")
     # Default None -> the preset default (a fixed list, or discovery over the
     # suite) is resolved in main() once --workdir is known.
-    parser.add_argument("--benchmarks", default=None, help="Comma list of embench-iot benchmark names.")
+    suite = parser.add_mutually_exclusive_group()
+    suite.add_argument("--benchmarks", help="Comma list of embench-iot benchmark names.")
+    suite.add_argument("--preset", choices=("full", "mini"),
+                       help="Embench suite: full (all discovered) or mini (five representatives). "
+                            "Does not change --layers, --models or --repeats.")
     parser.add_argument("--repeats", type=int, default=default_repeats, help="Independent repeats per cell (default: 5).")
     parser.add_argument("--layers", default=default_layers,
                         help="Comma list, or 'ladder': l0-none -> l1-isa -> l2-vis -> l3-devconf -> l4-ir "
                              "(ISA Contract -> visibility -> dev conformance -> IR). "
+                             "Use 'a0,a1' for the fixed extended + LLVM IR pair without dev conformance. "
                              f"Default: {default_layers!r}. 'full' is the separate legacy flow. "
                              "Aliases: none/l0, isa/l1, vis/l2, devconf/l3, ir/l4.")
     parser.add_argument("--max-iters", type=int, default=5, help="Maximum candidate submissions to verification; K = attempt budget for pass@K (default: 5).")
-    parser.add_argument("--max-conformance-runs", type=int, default=5,
+    parser.add_argument("--max-conformance-runs", type=int, default=2,
                         help="New ladder: run_conformance calls per Implement session (default: 2), not a whole-run limit.")
     parser.add_argument("--temperature", type=float, default=0.7, help="Sampling temperature forced into the experiment configs (default: 0.7).")
     parser.add_argument("--conda-env", default=DEFAULT_CONDA_ENV,
@@ -157,8 +163,10 @@ def build_parser(
     parser.add_argument("--out-root", default="", help="Experiment output root (default: <workdir>/agents/generated/experiments).")
     parser.add_argument("--jobs", type=int, default=1, help="Concurrent runs (sbt/RTL-sim stay serialized via the lock shim; default: 1).")
     parser.add_argument("--timeout", type=int, default=10800, help="Per-run wall-clock timeout in seconds (default: 3h).")
+    parser.add_argument("--stop-on-deadline", action="store_true",
+                        help="Never retry an expired harness wall-clock budget, including on resume.")
     parser.add_argument("--seed", type=int, default=114514, help="Scheduling shuffle seed.")
-    parser.add_argument("--visibility", default="extended", choices=("basic", "standard", "extended"),
+    parser.add_argument("--visibility", default=None, choices=("basic", "standard", "extended"),
                         help="Legacy full-flow visibility (default: standard). New ladder layers "
                              "have fixed basic/basic/extended/extended/extended tiers; omit this option.")
     parser.add_argument("--profile-cache", default="on", choices=("on", "off", "refresh"))
@@ -271,7 +279,7 @@ def main(
 ) -> int:
     """Run one experiment preset.
 
-    ``default_benchmarks`` may be a list, or a callable ``(workdir) -> list[str]``
+    ``default_benchmarks`` may be a preset name, list, or callable ``(workdir) -> list[str]``
     resolved once ``--workdir`` is known (suite discovery).  ``ordered=True``
     keeps the expansion order (benchmark order) instead of the seeded
     round-robin shuffle, and is only strict with ``--jobs 1``.
@@ -298,6 +306,9 @@ def main(
     opts.models = _split(opts.models)
     if opts.benchmarks is not None:
         opts.benchmarks = _split(opts.benchmarks)
+    elif opts.preset or isinstance(default_benchmarks, str):
+        opts.preset = opts.preset or default_benchmarks
+        opts.benchmarks = presets.resolve(opts.preset, opts.workdir)
     else:
         opts.benchmarks = list(
             default_benchmarks(opts.workdir) if callable(default_benchmarks) else default_benchmarks
@@ -340,14 +351,15 @@ def main(
         # Re-collection must read the languages this experiment scheduled, not
         # whatever the current command line happens to say.
         opts.hw_langs = [str(item) for item in (prior_experiment.get("hw_langs") or [])]
-    is_ladder = any(name in layers.ABLATION_LADDER for name in opts.layers)
-    if not opts.collect_only and prior_experiment.get("ablation_scheme") in (layers.ABLATION_SCHEME, layers.V2_ABLATION_SCHEME) and not is_ladder:
+    scheme = layers.fixed_scheme(opts.layers)
+    fixed_schemes = (layers.ABLATION_SCHEME, layers.V2_ABLATION_SCHEME, layers.ISA_PAIR_SCHEME)
+    if not opts.collect_only and prior_experiment.get("ablation_scheme") in fixed_schemes and not scheme:
         raise SystemExit("ablation scheme mismatch: legacy full cannot overwrite a new ladder batch; use a new --exp-id")
-    if is_ladder and not opts.collect_only:
+    if scheme and not opts.collect_only:
         if "full" in opts.layers:
             raise SystemExit("legacy full is separate from the new ladder; do not mix it with new layers")
         if opts.visibility is not None:
-            raise SystemExit("new ablation layers fix --visibility to basic/basic/extended/extended/extended; omit --visibility")
+            raise SystemExit("new ablation layers fix --visibility per layer; omit --visibility")
         dimension_flags = ("--no-isa-contract", "--no-llvm-ir", "--ir-features",
                            "--no-conformance", "--conformance-mode", "--conformance-promote",
                            "--max-conformance-runs")
@@ -358,7 +370,7 @@ def main(
         if conflicts:
             raise SystemExit("agent passthrough changes fixed ablation dimensions: " + ", ".join(sorted(conflicts)))
         if prior_experiment or (exp_dir / "runs").exists():
-            if prior_experiment.get("ablation_scheme") != layers.ABLATION_SCHEME:
+            if prior_experiment.get("ablation_scheme") != scheme:
                 raise SystemExit("ablation scheme mismatch with existing experiment; use a new --exp-id (old results remain aggregate-only)")
             for name in opts.layers:
                 saved = (prior_experiment.get("layers") or {}).get(name, {})
@@ -371,6 +383,9 @@ def main(
                     raise SystemExit(f"ablation layer settings mismatch for {name}; use a new --exp-id")
     opts.visibility = opts.visibility or "standard"
     if not opts.collect_only and prior_experiment:
+        if ((opts.preset or prior_experiment.get("benchmark_preset"))
+                and prior_experiment.get("benchmarks") != opts.benchmarks):
+            raise SystemExit("benchmark schedule mismatch with existing experiment; use a new --exp-id")
         # Languages are a first-class dimension: silently adding or dropping an
         # arm inside an existing batch would mix incomparable cells.
         prior_langs = [str(item) for item in (prior_experiment.get("hw_langs") or [])]
@@ -381,7 +396,7 @@ def main(
                 "use a new --exp-id")
     if opts.repeats < 1 or opts.max_iters < 1:
         raise SystemExit("--repeats and --max-iters must be >= 1")
-    if is_ladder and not opts.collect_only and opts.max_conformance_runs < 1:
+    if scheme and not opts.collect_only and opts.max_conformance_runs < 1:
         raise SystemExit("--max-conformance-runs must be >= 1 for the new ladder")
     if opts.sbt_lock and opts.jobs > 1 and shutil.which("flock") is None:
         raise SystemExit("flock(1) unavailable: use --no-sbt-lock --jobs 1 or install util-linux")
@@ -394,7 +409,7 @@ def main(
         job["max_iters"] = opts.max_iters
         job["ablation_scheme"] = (
             prior_experiment.get("ablation_scheme") if opts.collect_only
-            else layers.ABLATION_SCHEME if is_ladder else "full-flow-v1"
+            else scheme or "full-flow-v1"
         )
         if opts.collect_only and prior_experiment.get("layers"):
             entry = prior_experiment["layers"].get(job["layer"], {})
@@ -408,7 +423,7 @@ def main(
             job["ablation_flags"] = layers.effective_ablation_flags(
                 tuple(job.get("ablation_flags") or ()) + tuple(ablation_args))
             job["visibility"] = layers.job_visibility(job, opts.visibility)
-            if job["layer"] in layers.ABLATION_LADDER:
+            if scheme:
                 job["max_conformance_runs"] = opts.max_conformance_runs
     jobs = scheduling.filter_jobs(jobs, opts.only)
 
@@ -444,6 +459,10 @@ def main(
 
     generated_configs = configs.materialize_configs(opts.exp_id, opts.models, opts.temperature, opts.workdir)
     meta = experiment.materialize_experiment(opts)
+    if opts.preset:
+        meta["benchmark_preset"] = opts.preset
+        if opts.preset == "mini":
+            meta["benchmark_weights"] = dict(presets.MINI_WEIGHTS)
     meta["configs"] = generated_configs
     meta["schedule_jobs"] = [dict(job) for job in jobs]
     meta["schedule"] = [

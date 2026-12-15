@@ -332,9 +332,17 @@ DeepSeek V4.1 Flash base configuration may use a larger explicit reservation; ne
 materialized experiment configs copy it, while existing configs and running clients
 are unchanged. Output includes provider-counted reasoning as well as answer tokens;
 these bounds cannot guarantee a complete response or endpoint compatibility.
-A Responses `incomplete` result fails the request without executing its partial
-function calls, retrying it, or falling back to Chat. Its provider reason and any
-reported usage are recorded in the request audit; missing usage stays unknown.
+A Responses `incomplete` result never executes its partial function calls and never
+falls back to Chat. Its provider reason and any reported usage are recorded in the
+request audit; missing usage stays unknown. A reply cut off at the output budget
+(`max_output_tokens`) is re-asked inside the bounded tool loop, up to **3** times:
+the first re-ask sends the identical request, and later ones carry one instruction to
+keep that turn small. Exhausting the bound fails the stage, so a model that always
+overruns still fails rather than burning the round budget. Each recovery is recorded
+as a `round_recovery` audit event and counted in the request-usage summary as
+`round_recoveries`. Other incomplete reasons (a provider refusal, for example) and
+streams that ended without a terminal event are never retried at request level; the
+tool loop may re-ask the round, but a spent output budget is not silently re-sent.
 
 An explicit capacity wins; otherwise a bounded `/models/{model}` lookup uses a
 reported context field when present. Standard OpenAI model metadata does not
@@ -703,6 +711,10 @@ read defaults to the full flow, so states built without them keep working
 The presets share scheme `isa-visibility-devconf-ir-v3`: a cumulative **L0–L4
 ladder, without X cross groups**. `run_ablation.py` defaults to `--layers ladder`;
 `run_matrix.py` and `run_sweep.py` retain the separate legacy `--layers full` default.
+
+All three entry points accept `--preset full` (discover all Embench workloads)
+or `--preset mini` (five representatives) instead of `--benchmarks`. This selects
+workloads, not layers or repeat counts. See [Embench presets and the R=3 launcher](../docs/embench_presets.md).
 
 | Layer | ISA Contract | Fixed visibility | Explicit conformance mode | LLVM IR | Addition |
 | --- | --- | --- | --- | --- | --- |

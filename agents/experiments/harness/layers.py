@@ -8,8 +8,20 @@ from __future__ import annotations
 
 ABLATION_SCHEME = "isa-visibility-devconf-ir-v3"
 V2_ABLATION_SCHEME = "isa-visibility-ir-v2"
+ISA_PAIR_SCHEME = "isa-devconf-fixed-ir-v1"
+ISA_PAIR = ("a0", "a1")
 _DEV_DEFAULTS = {"conformance_promote": False, "max_conformance_runs": 2}
 ABLATION_LAYERS: dict[str, dict] = {
+    "a0": {
+        **_DEV_DEFAULTS, "visibility": "extended", "conformance_mode": "off",
+        "flags": ("--no-isa-contract", "--no-conformance"),
+        "adds": "Extended visibility and LLVM IR, no ISA Contract or self-conformance",
+    },
+    "a1": {
+        **_DEV_DEFAULTS, "visibility": "extended", "conformance_mode": "off",
+        "flags": ("--no-conformance",),
+        "adds": "Add ISA Contract; keep extended visibility and LLVM IR",
+    },
     "l0-none": {
         **_DEV_DEFAULTS,
         "flags": ("--no-isa-contract", "--no-conformance", "--no-llvm-ir"),
@@ -88,7 +100,19 @@ def resolve_layers(spec) -> list[str]:
                 f"unknown --layers entry {item!r} (new ladder: {', '.join(ABLATION_LADDER)}; "
                 "legacy full is separate; l2-conf/l3-ir are archive-only)")
         picked.add(name)
+    if picked.intersection(ISA_PAIR):
+        if picked != set(ISA_PAIR):
+            raise SystemExit("use --layers a0,a1 together, without other layers")
+        return list(ISA_PAIR)
     return [name for name in (*ABLATION_LADDER, "full") if name in picked]
+
+
+def fixed_scheme(names):
+    if any(name in ISA_PAIR for name in names):
+        return ISA_PAIR_SCHEME
+    if any(name in ABLATION_LADDER for name in names):
+        return ABLATION_SCHEME
+    return None
 
 
 def layer_flags(layer: str) -> tuple[str, ...]:

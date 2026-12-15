@@ -37,7 +37,7 @@ def expand_matrix(models, benchmarks, repeats: int, layers=None, hw_langs=None) 
                             "conformance_mode": layer_vocab.ABLATION_LAYERS[layer]["conformance_mode"],
                             "conformance_promote": False,
                             "max_conformance_runs": 2}
-                           if layer in layer_vocab.ABLATION_LADDER else {}),
+                           if layer_vocab.fixed_scheme((layer,)) else {}),
                     }
                     if not langs:
                         jobs.append(base)
@@ -83,7 +83,16 @@ def schedule_jobs(jobs: list[dict], seed: int) -> list[dict]:
     for repeat in sorted(by_repeat):
         round_jobs = by_repeat[repeat]
         rng.shuffle(round_jobs)
-        ordered.extend(round_jobs)
+        if round_jobs and all(job.get('layer') in layer_vocab.ISA_PAIR for job in round_jobs):
+            # Keep both arms close in dispatch time, alternating which goes first.
+            pairs = {}
+            for job in round_jobs:
+                key = (job['model'], job['benchmark'], job.get('hw_lang'))
+                pairs.setdefault(key, []).append(job)
+            for index, pair in enumerate(pairs.values()):
+                ordered.extend(sorted(pair, key=lambda j: j['layer'], reverse=(index + repeat) % 2 == 0))
+        else:
+            ordered.extend(round_jobs)
     return ordered
 
 

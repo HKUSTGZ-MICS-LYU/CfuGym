@@ -269,7 +269,7 @@ def _ablation_summary_lines(cells: list, meta: dict | None = None) -> list[str]:
     scheme = meta.get("ablation_scheme")
     if scheme == layers.V2_ABLATION_SCHEME:
         version = 2
-    elif scheme == layers.ABLATION_SCHEME:
+    elif scheme in (layers.ABLATION_SCHEME, layers.ISA_PAIR_SCHEME):
         version = 3
     else:
         version = 3 if seen & {"l3-devconf", "l4-ir"} else 2 if seen & {"l2-vis", "l3-ir"} else 1
@@ -279,7 +279,10 @@ def _ablation_summary_lines(cells: list, meta: dict | None = None) -> list[str]:
     layers_present = [name for name in order if name in seen]
     layers_present += sorted(seen - set(layers_present))
     lines = ["## Ablation ladder", ""]
-    if version == 3:
+    if scheme == layers.ISA_PAIR_SCHEME:
+        lines.append("A0 and A1 keep extended visibility and LLVM IR, with conformance off. "
+                     "Only A1 enables ISA Contract. Historical A2 is not scheduled here.")
+    elif version == 3:
         lines.append("Layers add ISA Contract -> visibility (basic -> extended) -> dev conformance -> LLVM IR; "
                      "L0-2 use conformance off, L3-4 use dev evidence only, with no promotion. "
                      "The v3 stage-local conformance budget is 2 runs; archived values below take precedence. "
@@ -403,6 +406,10 @@ def _loop_summary_lines(cells: list) -> list[str]:
 def write_summary_md(exp_dir: Path, meta: dict, records: list[dict], cells: list) -> Path:
     parts = [_cell_parts(cell) for cell in cells]
     lines = [f"# Experiment {meta.get('exp_id', exp_dir.name)}", ""]
+    if meta.get('stop_on_deadline') and meta.get('ablation_scheme') == layers.ISA_PAIR_SCHEME:
+        lines.extend(["> Raw attempt diagnostics only. Includes legacy retries and excludes infrastructure "
+                      "failures from some metrics. Use `accept.csv` for deadline-based A0/A1/A2 acceptance; "
+                      "post-accept performance is not comparable across arms.", ""])
     lines.append(f"- generated_at: {datetime.now(timezone.utc).isoformat()}")
     lines.append(f"- estimand: {metrics.ESTIMAND_HELP}")
     lines.append(f"- git: {meta.get('git_commit', '?')} (dirty={meta.get('git_dirty')})")

@@ -1847,6 +1847,40 @@ class SweepPresetTest(unittest.TestCase):
             self.assertIn("-gamma-r01-mi5", lines[0])
             self.assertIn("-alpha-r01-mi5", lines[1])
 
+    def test_mini_schedule_weights_and_resume_isolation(self) -> None:
+        weights = {"nettle-sha256": 4, "tarfind": 5, "wikisort": 3, "xgboost": 5, "picojpeg": 2}
+        with tempfile.TemporaryDirectory() as tmp_str:
+            root = Path(tmp_str)
+            self._fixture(root, benchmarks=(*weights, "crc32"))
+            args = ("--preset", "mini", "--models", "test-a,deepseek-pro", "--repeats", "3")
+            code, text, out = self._sweep(root, *args)
+            self.assertEqual(code, 0)
+            self.assertEqual(len(self._run_lines(text)), 30)
+            path = out / "sweep-test" / "experiment.yaml"
+            meta = rm.read_experiment_yaml(path)
+            self.assertEqual(meta["benchmark_preset"], "mini")
+            self.assertEqual(meta["benchmark_weights"], weights)
+            self.assertEqual([j["benchmark"] for j in meta["schedule_jobs"]], list(weights) * 6)
+            self.assertEqual(self._sweep(root, *args)[0], 0)
+            saved = path.read_bytes()
+            with self.assertRaisesRegex(SystemExit, "benchmark schedule mismatch"):
+                self._sweep(root, "--preset", "full")
+            self.assertEqual(path.read_bytes(), saved)
+
+    def test_mini_missing_benchmark_and_conflicting_options_are_fatal(self) -> None:
+        import contextlib
+        import io
+
+        with tempfile.TemporaryDirectory() as tmp_str:
+            root = Path(tmp_str)
+            self._fixture(root)
+            with self.assertRaisesRegex(SystemExit, "missing benchmarks: .*picojpeg"):
+                self._sweep(root, "--preset", "mini")
+            with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as error:
+                self._sweep(root, "--preset", "mini", "--benchmarks", "alpha")
+            self.assertEqual(error.exception.code, 2)
+            self.assertFalse((root / "out").exists())
+
     def test_default_model_is_a_single_config(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_str:
             root = Path(tmp_str)
@@ -1856,6 +1890,7 @@ class SweepPresetTest(unittest.TestCase):
             import yaml
             meta = yaml.safe_load((out_root / "sweep-test" / "experiment.yaml").read_text())
             self.assertEqual(meta["models"], ["deepseek-pro"])
+            self.assertEqual(meta["benchmark_preset"], "full")
             self.assertEqual(meta["benchmarks"], ["alpha", "beta", "gamma"])
 
     def test_empty_suite_is_fatal(self) -> None:

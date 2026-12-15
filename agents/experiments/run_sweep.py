@@ -7,9 +7,9 @@ failure classification, aggregation -- all flags accepted unchanged).  What
 differs from the pass@k matrix (``run_matrix.py``) and the ablation ladder
 (``run_ablation.py``):
 
-* ``--benchmarks`` defaults to EVERY benchmark of ``benchmarks/embench-iot``
-  (discovered via the framework's ``benchmark.embench.list_benchmarks``, i.e.
-  the suite's alphabetical order); an explicit ``--benchmarks`` subset wins.
+* ``--preset full`` (default) discovers every embench-iot benchmark in suite
+  order. ``--preset mini`` selects the five representatives documented in
+  ``docs/embench_presets.md``. Use ``--benchmarks`` instead for a custom list.
 * Each benchmark runs exactly ONCE per model (``--repeats`` defaults to 1).
 * Runs execute strictly in that order (no scheduling shuffle).  Strict order
   needs ``--jobs 1`` (the default); a larger ``--jobs`` overlaps runs.
@@ -71,33 +71,11 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from agents.experiments.harness import cli
+from agents.experiments.harness import cli, presets
 
 
-def all_embench_benchmarks(workdir: Path) -> list[str]:
-    """Every benchmark in the embench-iot suite, in suite (sorted) order.
-
-    The suite knowledge belongs to the framework's benchmark adapter, so this
-    reaches through its owning module instead of re-listing ``src/`` here.
-    (Importing the adapter pulls the agent's dependencies, so run this preset
-    in the agent environment, e.g. ``conda run -n mico_env python3 ...``.)
-    """
-    try:
-        from agents.cfu_design_agent.benchmark import embench
-    except ImportError as exc:  # missing agent deps (langgraph, ...)
-        raise SystemExit(
-            f"cannot import the agent's benchmark adapter ({exc}); "
-            "run this preset in the agent environment (conda run -n mico_env) "
-            "or pass --benchmarks explicitly"
-        ) from exc
-
-    names = embench.list_benchmarks(workdir)
-    if not names:
-        raise SystemExit(
-            f"no embench-iot benchmarks found under {workdir / embench.EMBENCH_ROOT / 'src'}; "
-            "check --workdir or pass --benchmarks explicitly"
-        )
-    return names
+# Preserve the original discovery helper for callers of this script.
+all_embench_benchmarks = presets.all_embench_benchmarks
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -106,7 +84,7 @@ def main(argv: list[str] | None = None) -> int:
         default_layers="full",
         description=__doc__,
         default_models=("deepseek-pro",),
-        default_benchmarks=all_embench_benchmarks,
+        default_benchmarks="full",
         default_repeats=1,
         ordered=True,
         supports_raw=True,
