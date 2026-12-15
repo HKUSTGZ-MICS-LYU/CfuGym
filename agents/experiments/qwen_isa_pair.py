@@ -49,9 +49,13 @@ def check_cells(rows, benchmarks):
 
 
 def historical_rows(benchmarks):
-    with Path('docs/emb19_incumbents.csv').open(newline='') as f:
-        rows = [dict(arm='a2', **r) for r in csv.DictReader(f)
-                if r['experiment'] == A2 and r['policy'] == 'deadline']
+    archive = Path('docs/emb19_incumbents.csv')
+    if archive.exists():
+        with archive.open(newline='') as f:
+            rows = [dict(arm='a2', **r) for r in csv.DictReader(f)
+                    if r['experiment'] == A2 and r['policy'] == 'deadline']
+    else:
+        rows = [dict(arm='a2', **r) for r in audit.rows(A2, deadline_only=True)]
     check_cells(rows, benchmarks)
     return rows
 
@@ -66,7 +70,7 @@ def summarize(exp, benchmarks, history):
     out = ROOT / exp / 'results'
     out.mkdir(exist_ok=True)
     with (out / 'incumbents.csv').open('w', newline='') as f:
-        writer = csv.DictWriter(f, fieldnames=list(history[0]))
+        writer = csv.DictWriter(f, fieldnames=list(dict.fromkeys(k for row in history + data for k in row)))
         writer.writeheader()
         writer.writerows(data)
     with (out / 'accept.csv').open('w', newline='') as f:

@@ -383,6 +383,7 @@ def main(
                     raise SystemExit(f"ablation layer settings mismatch for {name}; use a new --exp-id")
     opts.visibility = opts.visibility or "standard"
     if not opts.collect_only and prior_experiment:
+        experiment.check_sim_resume(prior_experiment)
         if ((opts.preset or prior_experiment.get("benchmark_preset"))
                 and prior_experiment.get("benchmarks") != opts.benchmarks):
             raise SystemExit("benchmark schedule mismatch with existing experiment; use a new --exp-id")

@@ -1,6 +1,7 @@
 """Offline checks for the two-arm Qwen launcher and archived A2 join."""
 import csv
 import json
+import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
@@ -8,10 +9,23 @@ from unittest.mock import patch
 
 from agents.cfu_design_agent import cli as agent_cli
 from agents.experiments import qwen_isa_pair as pair
-from agents.experiments.harness import cli, execution, layers, naming, scheduling
+from agents.experiments.harness import cli, execution, experiment, layers, naming, scheduling
 
 
 class QwenPairTest(unittest.TestCase):
+    def test_resume_rejects_protocol_switch_and_watchdog_drift(self):
+        old = {'jobs': 6}
+        with patch.dict(os.environ, CFU_ISOLATED_SIM='0'):
+            experiment.check_sim_resume(old)
+        with patch.dict(os.environ, CFU_ISOLATED_SIM='1', CFU_SIM_SLOTS='2', CFU_SIM_WALL_SECONDS='900'):
+            with self.assertRaisesRegex(SystemExit, 'simulation protocol mismatch'):
+                experiment.check_sim_resume(old)
+            saved = {'sim_protocol': experiment.isolated_sim.protocol()}
+            experiment.check_sim_resume(saved)
+            os.environ['CFU_SIM_WALL_SECONDS'] = '600'
+            with self.assertRaisesRegex(SystemExit, 'simulation protocol mismatch'):
+                experiment.check_sim_resume(saved)
+
     def test_paired_schedule_and_actual_agent_flags(self):
         arms = layers.resolve_layers('a0,a1')
         for invalid in ('a0', 'a1,l1-isa', 'a0,a1,full'):

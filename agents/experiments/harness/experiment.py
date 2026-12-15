@@ -5,7 +5,15 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from pathlib import Path
 
+from agents.cfu_design_agent.runtime import isolated_sim
 from agents.experiments.harness import execution, layers, metrics
+
+
+def check_sim_resume(prior: dict) -> None:
+    # Pre-isolation schedules have no protocol field and use the legacy runner.
+    if prior and prior.get('sim_protocol') != isolated_sim.protocol():
+        raise SystemExit('simulation protocol mismatch: restore the original CFU_ISOLATED_SIM, '
+                         'CFU_SIM_SLOTS and CFU_SIM_WALL_SECONDS settings or use a new --exp-id')
 
 
 def materialize_experiment(opts) -> dict:
@@ -46,6 +54,7 @@ def materialize_experiment(opts) -> dict:
         for lang in hw_langs
     }
     meta = {
+        "sim_protocol": isolated_sim.protocol(),
         "ablation_scheme": scheme or "full-flow-v1",
         "exp_id": opts.exp_id,
         "created_at": datetime.now(timezone.utc).isoformat(),
