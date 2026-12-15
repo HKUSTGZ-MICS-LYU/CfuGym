@@ -25,7 +25,20 @@ def is_sbt(args) -> bool:
 
 
 @contextmanager
-def command_guard(args, workdir: Path, timeout: float):
+def phase(timing, name):
+    start = time.monotonic()
+    try:
+        yield
+    except subprocess.TimeoutExpired as exc:
+        exc.phase = getattr(exc, 'phase', name)
+        exc.sbt_timing = timing
+        raise
+    finally:
+        timing[name + '_seconds'] = round(time.monotonic() - start, 6)
+
+
+@contextmanager
+def command_guard(args, workdir: Path, timeout: float, *, timing=None):
     """Wait up to the command timeout before starting sbt, then hold its lock.
 
     Waiting has its own bounded budget; queued commands retain their full execution
@@ -40,7 +53,9 @@ def command_guard(args, workdir: Path, timeout: float):
     lock_path = Path(workdir).resolve() / "agents/generated/.sbt.lock"
     lock_path.parent.mkdir(parents=True, exist_ok=True)
     fd = os.open(lock_path, os.O_CREAT | os.O_RDWR | os.O_CLOEXEC | os.O_NOFOLLOW, 0o600)
-    deadline = time.monotonic() + timeout
+    timing = {} if timing is None else timing
+    start = time.monotonic()
+    deadline = start + timeout
     waiting = False
     try:
         while True:
@@ -54,9 +69,13 @@ def command_guard(args, workdir: Path, timeout: float):
                     waiting = True
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
-                    raise subprocess.TimeoutExpired(
+                    exc = subprocess.TimeoutExpired(
                         args, timeout, stderr=f"timed out waiting for sbt workspace lock: {lock_path}"
                     )
+                    if os.getenv('CFU_ISOLATED_SIM') == '1':
+                        exc.phase = 'workspace_wait'
+                    exc.sbt_timing = timing
+                    raise exc
                 time.sleep(min(POLL_SECONDS, remaining))
         processes.check_cancelled()
         if waiting:
@@ -65,6 +84,9 @@ def command_guard(args, workdir: Path, timeout: float):
         # JAVA_TOOL_OPTIONS reaches both sbt launchers without changing the
         # policy-validated command argv or relying on a launcher-specific option.
         env["JAVA_TOOL_OPTIONS"] = (env.get("JAVA_TOOL_OPTIONS", "") + " " + _JAVA_OPTIONS).strip()
-        yield env
+        timing['workspace_wait_seconds'] = round(time.monotonic() - start, 6)
+        with phase(timing, 'sbt'):
+            yield env
     finally:
+        timing.setdefault('workspace_wait_seconds', round(time.monotonic() - start, 6))
         os.close(fd)
