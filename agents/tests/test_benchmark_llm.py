@@ -182,3 +182,34 @@ echo '{"type":"finish"}'
                 cli.dispatch(args)
             agent.solve.assert_not_called()
         self.assertFalse(runs.run_dir("needs-net").exists())
+
+    def test_run_with_proxy_reports_budget_exhaustion_clearly(self):
+        class FakeProxy:
+            bound_address = ("127.0.0.1", 0)
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_exc):
+                return False
+
+            def snapshot_usage(self):
+                return llm_proxy.UsageTotals(
+                    budget_exhausted=True,
+                    exhausted_reason="max_total_tokens reached (1/0)",
+                )
+
+        root = self.base / "budget-run"
+        root.mkdir()
+        args = SimpleNamespace(
+            max_llm_calls=0, max_total_tokens=0, opencode_bin="opencode",
+            timeout=1, allow_network=False, llm_config="local",
+        )
+        cfg = {"name": "local", "model": "locked/target", "api_key": "secret",
+               "base_url": "https://upstream.invalid/v1", "api_mode": "chat"}
+        with mock.patch.object(cli.llm_proxy, "LlmProxy", return_value=FakeProxy()), \
+             mock.patch.object(cli.opencode, "solve", side_effect=ValueError("agent_error")), \
+             mock.patch.object(cli.runs, "publish") as publish:
+            with self.assertRaisesRegex(RuntimeError, "LLM budget exhausted: max_total_tokens"):
+                cli.run_with_proxy(root, "instruction", args, cfg)
+        publish.assert_called_once()

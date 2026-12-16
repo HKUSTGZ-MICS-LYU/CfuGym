@@ -92,6 +92,11 @@ def run_with_proxy(root: Path, instruction: str, args, cfg: dict, control=None,
                            control_socket=control.socket_path if control else None,
                            client_path=control.client_path if control else None,
                            platform_repo=platform_repo, image=image)
+        except Exception as exc:
+            usage = proxy.snapshot_usage()
+            if usage.budget_exhausted:
+                raise RuntimeError(f'LLM budget exhausted: {usage.exhausted_reason}') from exc
+            raise
         finally:
             runs.publish(root / 'llm_usage.json', {
                 'config': llm_config.describe(cfg, args.llm_config),
