@@ -108,7 +108,7 @@
 - **报告中同时展示**：`e2e_speedup`、`kernel_speedup`、`harness_share_pct`（基线外壳占比），让实验数据完全透明。
 
 #### 4. 增加“禁止加速 Harness / Verification 代码”的规则与审计
-- **Prompt 约束**（[prompts.py](file:///home/jzj/work/CfuGym/agents/cfu_design_agent/prompts.py)）：明确要求自定义指令只能服务于算法核心 kernel，禁止为 `*_digest`、`fnv1a`、checksum、`init_heap`、数据构造或验证辅助代码设计专用硬件指令。
+- **Prompt 约束**（[prompts.py](../agents/cfu_design_agent/legacy/prompts.py)）：明确要求自定义指令只能服务于算法核心 kernel，禁止为 `*_digest`、`fnv1a`、checksum、`init_heap`、数据构造或验证辅助代码设计专用硬件指令。
 - **Integrity 约束**（[embench_integrity.py](file:///home/jzj/work/CfuGym/agents/cfu_design_agent/benchmark/embench_integrity.py)）：在 `custom` benchmark 净化后，`benchmark_body` 内已无 `*_digest`；进一步可对 `custom` 增加结构检查，禁止删改非核心的校验调用结构。
 - **Review 审计提示**：在 `review` 报告中自动标注 ISA 指令名称/说明中若出现 `digest` / `hash` / `fnv` / `checksum` / `verify`（且 benchmark 本身非密码哈希类如 `md5sum`/`nettle-sha256`/`crc32`），发出 `harness_over_specialization` 告警。
 

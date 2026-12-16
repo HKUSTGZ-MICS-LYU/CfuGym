@@ -8,7 +8,7 @@ from pathlib import Path
 import sys
 import traceback
 
-from .graph import enable_progress, export_graph_visualization, run_agent, run_profile_only
+from .legacy.graph import enable_progress, export_graph_visualization, run_agent, run_profile_only
 from .runtime.llm import (
     DEFAULT_MAX_TOOL_CALLS, DEFAULT_MAX_TOOL_ROUNDS, DEFAULT_MAX_TOOL_RETRIES, OpenAiTextClient,
 )
@@ -42,7 +42,7 @@ def _max_yosys_cells(value: str) -> int:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description="Run the CfuGym CFU design agent.")
+    parser = argparse.ArgumentParser(description="Run the legacy CfuGym LangGraph solver (not the benchmark grader).")
     parser.add_argument("--task", default="", help="Natural-language workload or CFU design request.")
     parser.add_argument("--project-root", default="", help="C project root for source-backed workload ingestion.")
     parser.add_argument("--kernel-file", default="", help="C source file containing the hot kernel.")

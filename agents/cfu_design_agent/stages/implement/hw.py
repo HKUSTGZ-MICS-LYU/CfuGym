@@ -5,9 +5,10 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from ... import prompts, state as state_mod
+from ... import state as state_mod
+from ...legacy import prompts
 from ...flow import outcome
-from ...prompts import SYSTEM_PROMPT
+from ...legacy.prompts import SYSTEM_PROMPT
 from ...runtime.llm import DEFAULT_MAX_TOOL_ROUNDS
 from ...runtime import coding_tools, effects, commands, llm_step, observations, parsing, stage_services, tools
 from ...runtime.hardware_tools import HardwareCodingToolset

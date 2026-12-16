@@ -7,10 +7,10 @@ import json
 from pathlib import Path
 from typing import Any
 
-from ... import prompts
+from ...legacy import prompts
 from ...flow import evaluations, gates, optimize
 from ...flow.optimize import OPTIMIZATION_TARGETS
-from ...prompts import SYSTEM_PROMPT
+from ...legacy.prompts import SYSTEM_PROMPT
 from ...runtime.llm import DEFAULT_MAX_TOOL_ROUNDS
 from ...runtime import llm_step, parsing, stage_services
 from ...state import CfuDesignState

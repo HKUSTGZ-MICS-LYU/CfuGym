@@ -27,7 +27,7 @@ PACKAGE = Path("agents/cfu_design_agent")
 # deliberately tiny; a stage module may be substantial but must not become the
 # next 6k-line file.
 LIMITS = {
-    "graph.py": 400,
+    "legacy/graph.py": 400,
     "flow/gates.py": 500,
     "flow/instrument.py": 500,
     "flow/ladder.py": 500,
@@ -93,8 +93,8 @@ def _module_files() -> list[Path]:
 
 class GraphIsACompositionRootTest(unittest.TestCase):
     def test_graph_py_stays_small(self) -> None:
-        lines = len((PACKAGE / "graph.py").read_text().splitlines())
-        self.assertLessEqual(lines, LIMITS["graph.py"], f"graph.py grew to {lines} lines")
+        lines = len((PACKAGE / "legacy/graph.py").read_text().splitlines())
+        self.assertLessEqual(lines, LIMITS["legacy/graph.py"], f"graph.py grew to {lines} lines")
 
     def test_no_module_exceeds_its_budget(self) -> None:
         for rel, limit in sorted(LIMITS.items()):

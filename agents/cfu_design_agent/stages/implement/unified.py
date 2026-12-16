@@ -6,9 +6,9 @@ from pathlib import Path
 from typing import Any
 
 from ... import state as state_mod
-from ... import prompts
+from ...legacy import prompts
 from ...flow import gates, ladder, outcome
-from ...prompts import SYSTEM_PROMPT
+from ...legacy.prompts import SYSTEM_PROMPT
 from ...runtime.llm import DEFAULT_MAX_TOOL_ROUNDS
 from ...runtime import coding_tools, conformance_delivery, dev_tests, effects, failures, commands as commands_mod, llm_step, observations, stage_executor, stage_services, tools as tools_mod
 from ...runtime.implementation_tools import ImplementationToolset, Verification

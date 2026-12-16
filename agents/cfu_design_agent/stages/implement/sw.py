@@ -4,9 +4,10 @@ from __future__ import annotations
 
 from typing import Any
 
-from ... import isa, prompts, state as state_mod
+from ... import isa, state as state_mod
+from ...legacy import prompts
 from ...flow import outcome
-from ...prompts import SYSTEM_PROMPT
+from ...legacy.prompts import SYSTEM_PROMPT
 from ...runtime.llm import DEFAULT_MAX_TOOL_ROUNDS
 from ...runtime import effects, commands, llm_step, observations, parsing, stage_services, tools
 from ...runtime.software_tools import SoftwareCodingToolset

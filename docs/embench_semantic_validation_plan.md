@@ -32,7 +32,7 @@
 | SHA verifier 覆盖 32B、EDN 全部 kernel 均受检 | 当前 SHA 只比较 8B；EDN 最终状态漏掉/覆盖了部分 kernel 输出，见下文 |
 | 把 xgboost 改成 `r*12>=N` | 那仍只是很宽松的模型准确率阈值，且并无依据认定这是预期规格。新验收比较逐样本预测，不擅自猜上游阈值 |
 
-当前机制见[框架说明](<../agents/README.md#L125-L180>)、[单次 simulation 判定](<../agents/cfu_design_agent/stages/verify/software.py#L133-L205>)和[结构冻结规则](<../agents/cfu_design_agent/benchmark/embench_integrity.py#L285-L358>)。隐藏 oracle 是披露控制，不是语义验证。
+当前机制见[框架说明](../agents/LEGACY.md#benchmark-verifier-visibility)、[单次 simulation 判定](<../agents/cfu_design_agent/stages/verify/software.py#L133-L205>)和[结构冻结规则](<../agents/cfu_design_agent/benchmark/embench_integrity.py#L285-L358>)。隐藏 oracle 是披露控制，不是语义验证。
 
 ## 2. 需要防什么、不禁止什么
 

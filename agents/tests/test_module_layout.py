@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import importlib
+import subprocess
+import sys
 import unittest
 
 from agents.cfu_design_agent import graph, profile_cache
@@ -14,6 +16,36 @@ from agents.tests.common import REPO_ROOT
 
 
 class ModuleLayoutTest(unittest.TestCase):
+    def test_standalone_checks_do_not_import_the_solver(self) -> None:
+        # The legacy suite imports the graph during discovery. Use fresh interpreters
+        # so sys.modules cannot conceal an accidental eager dependency.
+        for flags, imports in [
+            (["-S"], "from agents.cfu_design_agent.benchmark import cfu_execution\n"
+                     "from agents.cfu_design_agent.runtime import declaration\n"
+                     "assert not declaration.implementation_submit_error({'design_type': 'complete'})\n"
+                     "assert declaration.implementation_submit_error({'design_type': 'draft'})"),
+            ([], "from agents.cfu_design_agent.benchmark import embench, embench_integrity\n"
+                 "from agents.cfu_design_agent.runtime import hardware_integrity, policy, provenance, rtl_snapshot"),
+        ]:
+            with self.subTest(flags=flags):
+                check = '''
+import sys
+for name in sys.modules:
+    assert name.split('.')[0] not in {'langgraph', 'openai'}, name
+    assert not name.startswith('agents.cfu_design_agent.legacy'), name
+    assert name not in {'agents.cfu_design_agent.runtime.llm', 'agents.cfu_design_agent.prompts'}, name
+'''
+                subprocess.run([sys.executable, "-B", *flags, "-c", imports + check], cwd=REPO_ROOT, check=True)
+
+    def test_legacy_compatibility_imports_share_the_same_patch_points(self) -> None:
+        from agents.cfu_design_agent import build_graph, prompts, run_agent
+        from agents.cfu_design_agent.legacy import graph as solver, prompts as library
+
+        self.assertIs(graph, solver)
+        self.assertIs(prompts, library)
+        self.assertIs(build_graph, solver.build_graph)
+        self.assertIs(run_agent, solver.run_agent)
+
     def test_implementation_modules_have_own_boundaries_without_legacy_shims(self) -> None:
         moved = {
             "benchmarks": "benchmark.generic",

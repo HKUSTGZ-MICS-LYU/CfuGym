@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-from .. import prompts
+from ..legacy import prompts
 from ..ir import observation
-from ..prompts import SYSTEM_PROMPT
+from ..legacy.prompts import SYSTEM_PROMPT
 from ..runtime import llm_step, parsing, stage_services
 from ..runtime.llm import DEFAULT_MAX_TOOL_ROUNDS, OpenAiTextClient
 from ..flow import ladder, outcome

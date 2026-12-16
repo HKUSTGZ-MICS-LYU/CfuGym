@@ -1,6 +1,6 @@
 """Oracle authoring inside Implement for the no-tool delivery mode."""
 from pathlib import Path
-from ... import prompts
+from ...legacy import prompts
 from ...runtime import commands as commands_mod, conformance_delivery, effects, llm_step, stage_services
 from ...state import CfuDesignState
 from . import intrinsics

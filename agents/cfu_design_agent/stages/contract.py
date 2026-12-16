@@ -5,10 +5,11 @@ from __future__ import annotations
 from dataclasses import replace
 import json
 
-from .. import isa, prompts
+from .. import isa
+from ..legacy import prompts
 from ..flow import ladder, outcome
 from ..isa import IsaLintError
-from ..prompts import SYSTEM_PROMPT
+from ..legacy.prompts import SYSTEM_PROMPT
 from ..runtime.llm import DEFAULT_MAX_TOOL_ROUNDS
 from ..runtime.policy import PolicyError
 from ..runtime import failures, isa_tools, llm_step, parsing, stage_services, tools as tools_mod

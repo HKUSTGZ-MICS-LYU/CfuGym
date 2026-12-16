@@ -50,7 +50,7 @@ Required, enforced by `agents/cfu_design_agent/benchmark/embench_integrity.py`:
   define, shadow or replace them, so inputs, scaling, timing and the oracle stay
   host-owned.
 - Exactly one `#define LOCAL_SCALE_FACTOR N` in the whole source set. The
-  harness rewrites it to `1` (`cold_single_invocation_v1`), so the code must do
+  harness rewrites it to `1` ([`cold_single_invocation_v2`](../../agents/cfu_design_agent/benchmark/embench.py)), so the code must do
   enough work in **one** `benchmark_body(1, 1)` pass; the factor only matters for
   `warm_caches` runs.
 - The usual Embench shape: `benchmark()` → `benchmark_body(lsf, gsf)`, with the

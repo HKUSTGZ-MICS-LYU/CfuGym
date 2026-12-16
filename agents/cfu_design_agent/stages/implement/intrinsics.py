@@ -8,7 +8,8 @@ import re
 from pathlib import Path
 from typing import Any
 
-from ... import isa, prompts
+from ... import isa
+from ...legacy import prompts
 from ...benchmark import embench
 from ...flow import gates
 from ...runtime import llm_step, parsing, stage_services, tools

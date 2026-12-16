@@ -1,120 +1,48 @@
-# CfuGym
+# CfuGym-Bench
 
-CfuGym is a VexiiRiscv-based hardware/software co-design workspace for building, integrating, and validating custom function units (CFUs), custom RISC-V instructions, and mixed-precision accelerators. It keeps the original VexiiRiscv and MiCo context while adding practical flows for SoC generation, bare-metal software validation, simulation, profiling, and hardware-cost exploration.
+面向 coding agent 的软硬件协同评测项目。第一条赛道是 **RISC-V 自定义功能单元（CFU）优化**：给定一个 C 工作负载和固定的处理器平台，提交硬件设计与调用它的软件，检验结果是否正确、执行周期是否减少、硬件代价是多少。
 
-## Install the CFU Designer Skill
+**当前处于迁移期。** 仓库已有 VexiiRiscv/MiCo 平台、工作负载、CFU 校验模块和一套可选的 LangGraph 参考解法。通用沙盒、外部 Agent 接入和独立复评 CLI 仍在[实施计划](benchmark_docs/06-migration.md)中。现有 Agent 的工具权限不是任意 shell 的安全边界。
 
-This repo includes a Codex skill for CFU design at `skills/cfu-designer`. Install it into your local Codex skills directory with:
+## 从哪里开始
 
-```bash
-python3 "${CODEX_HOME:-$HOME/.codex}/skills/.system/skill-creator/scripts/quick_validate.py" skills/cfu-designer
-mkdir -p "${CODEX_HOME:-$HOME/.codex}/skills"
-rsync -a --delete --exclude '__pycache__' --exclude '*.pyc' \
-  skills/cfu-designer/ "${CODEX_HOME:-$HOME/.codex}/skills/cfu-designer/"
-```
+| 目标 | 入口 |
+| --- | --- |
+| 看一道真实的 CFU 任务 | [六个自定义工作负载](benchmarks/custom/README.md) · [汉明距离搜索源码](benchmarks/custom/src/popcount-hamming/popcount_hamming.c) |
+| 使用现有检查，不启动 Agent | [可独立导入的模块](agents/README.md) |
+| 了解怎样提交、重放和判分 | [协议草案与可手算的修复题](benchmark_docs/02-contracts.md) · [CFU 赛道设计](benchmark_docs/05-cfu.md) |
+| 复现旧实验 | [参考 Agent 手册](agents/LEGACY.md) · [实验配置](agents/llm_configs/README.md) |
+| 参与迁移 | [设计总览](benchmark_docs/README.md) · [沙盒边界](benchmark_docs/03-sandbox.md) · [开发约定](AGENTS.md) |
 
-Restart Codex after installation so the new skill is discovered. Use it in future prompts with:
+## 一分钟离线检查
 
-```text
-Use $cfu-designer to design, validate, and estimate hardware cost for a CfuGym CFU.
-```
-
-## BNCFUv2 Block Exploration
-
-BNCFUv2 has a focused HW/SW exploration wrapper for the block-count path used by `sw/tests/bncfu_compare_test.c`:
+在仓库根目录用 Python 3.10+ 运行。无需模型、LangGraph、硬件工具链或子模块。这个例子只检查一份声明及一行模拟的状态记录，不会执行候选程序。
 
 ```bash
-python3 tools/bncfu_v2_block_explore.py \
-  --block-counts 64,128,256 \
-  --total-outputs 229 \
-  --with-yosys
+python3 -S - <<'PY'
+from agents.cfu_design_agent.runtime import declaration
+from agents.cfu_design_agent.benchmark import cfu_execution
+
+error = declaration.implementation_submit_error({"design_type": "draft"})
+print(error)
+record = cfu_execution.parse_status(
+    "EMBENCH_CFU_STATUS benchmark=demo flags=0 protocol=sticky_csr_801_v1"
+)
+print(record["benchmark"], record["ok"])
+PY
 ```
 
-The wrapper builds the bare-metal compare ELF, runs `MiCoSocSim` with the matching `--bitnet-cfu-v2-block-count`, parses `BNCFU_COMPARE_PROFILE`, optionally generates standalone `BitNetCfuV2` RTL, runs the Yosys cost helper, and writes `summary.md`/`summary.csv` under `benchmark_results/bncfu_v2_block_explore` by default.
+预期第一行指出草稿缺少 `unimplemented` 清单，第二行为 `demo True`。**状态解析成功不代表正确性通过**，更不代表有加速。
 
-## Original VexiiRiscv + MiCo Context
+## 现有 CFU 评测如何读结果
 
-### VexiiRiscv + MiCo
+- **正确性**：候选与标量参考使用对应的输入和接口。工作负载验证、可观察结果和适用的执行状态检查共同决定结果；自测和编译通过都不够。
+- **性能**：用未插桩的 `reference` 和 `cfu` 仿真周期计算加速比。`profile` 只用于找热点。当前 Embench 协议为 `cold_single_invocation_v2`，不和旧协议混排。
+- **成本**：区分独立 CFU 和整 SoC，记录目标与工具参数。Yosys 综合估计不能替代 Vivado 实现结果。历史成绩只适用于当时的设计与构建产物。
 
-VexiiRiscv-MiCo is a mixed-precision computing extension plugin for VexiiRiscv.
+## 硬件开发与上游
 
-You can find the MiCo plugin in scala class `vexiiriscv.execute.MiCoPlugin`.
+只在需要构建硬件或运行软件工作负载时初始化对应子模块。`git submodule status` 可查看固定版本；已有本地修改时先检查各子模块的 Git 状态。构建需要 JDK、sbt、SpinalHDL 和与任务匹配的 RISC-V 工具链，详细流程见[验证指南](skills/cfu-designer/references/validation-flow.md)。
 
-### MiCo Plugin
-
-The MiCo plugin provides 10 custom insturctions, focusing on signed dot product operations between two 32/64-bit vectors. Each of the packed vectors can contain INT8/INT4/INT2/INT1 data.
-
-#### Usage
-
-To add the `MiCoPlugin` into `Param.scala`, you need to find the lines about the `lane0`, and add one more line for `MiCoPlugin`:
-```scala
-val early0 = new LaneLayer("early0", lane0, priority = 0)
-plugins += lane0
-plugins += new SrcPlugin(early0, executeAt = 0, relaxedRs = relaxedSrc)
-plugins += new MiCoPlugin(early0) // Add MiCoPlugin Here!
-plugins += new IntAluPlugin(early0, formatAt = 0)
-plugins += shifter(early0, formatAt = relaxedShift.toInt)
-plugins += new IntFormatPlugin(lane0)
-plugins += new BranchPlugin(layer=early0, aluAt=0, jumpAt=relaxedBranchtoInt, wbAt=0)
-```
-
-Then you can generate/simulate VexiiRiscv with MiCo Plugin, check the VexiiRiscv guides below.
-
-Due to the custom instructions added, please turn off RVLS when simulating (`--no-rvls-check`).
-
-# VexiiRiscv
-
-VexiiRiscv (Vex2Risc5) is the successor of VexRiscv. Work in progress, here are its currently implemented features :
-
-- RV32/64 I[M][A][F][D][C][S][U][B]
-- Up to 5.24 coremark/MHz 2.50 dhystone/MHz
-- In-order execution
-- early [late-alu]
-- single/dual issue (can be asymmetric)
-- BTB, GShare, RAS branch prediction
-- cacheless fetch/load/store
-- Optional I$, D$
-- Optional SV32/SV39 MMU
-- Can run linux / buildroot / Debian
-- Pipeline visualisation in simulation via Konata
-- Lock step simulation via RVLS and Spike
-- AXI4, Wishbone, Tilelink memory busses (RVA is not available in some configs, see the RTD doc SoC main page)
-- ... and many other things
-
-Here is a demonstration of a quad core VexiiRiscv running debian on FPGA : https://youtu.be/dR_jqS13D2c?t=112
-
-Overall the goal is to have a design which can stretch (through configuration) from Cortex M0 up to a Cortex A53 and potentially beyond.
-
-Here is the online documentation : 
-
-- https://spinalhdl.github.io/VexiiRiscv-RTD/master/VexiiRiscv/Introduction/#
-- https://spinalhdl.github.io/VexiiRiscv-RTD/master/VexiiRiscv/HowToUse/index.html
-
-Here is the VexiiRiscv's scala doc (auto-generated from the source code) :
-
-- https://spinalhdl.github.io/VexiiRiscv/doc/vexiiriscv/index.html
-
-A roadmap is available here : 
-
-- https://github.com/SpinalHDL/VexiiRiscv/issues/1
-
-# TL;DR Getting started
-
-The quickest way for getting started is to pull the Docker image with all the dependencies installed
-
-Please refer to the self contained tutorial for a comprehensive step by step instruction manual with
-screenshots: https://spinalhdl.github.io/VexiiRiscv-RTD/master/VexiiRiscv/Tutorial/index.html
-
-After running the generation you'll find a file named "VexiiRiscv.v" in the root
-of the repository folder, which you can drag into your Quartus or whatever.
-
-We decided to not start covering FPGA boards because there's just too many, so it's up to you
-to define your pin configuration for your specific FPGA board
-
-If you want to know what else you can do with sbt, please refer to the complete documentation.
-
-# Rebuild the Docker container
-
-In case you wanna rebuild leviathan's Docker container you can run
-
-    docker build . -f docker/Dockerfile -t vexiiriscv --progress=plain
+- [MiCo 集成](README_MICO.md) · [BNRV SoC](README_BNRV_SoC.md) · [CFU 设计方法与模板](skills/cfu-designer/SKILL.md)
+- [VexiiRiscv 上游文档](https://spinalhdl.github.io/VexiiRiscv-RTD/master/VexiiRiscv/Introduction/) · [许可证](LICENSE)
