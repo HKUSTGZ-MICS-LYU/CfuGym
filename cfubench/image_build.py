@@ -57,7 +57,11 @@ def build_image(tag=DEFAULT_TAG, *, docker='docker', snapshot=None):
             '--build-arg', f'PLATFORM_MANIFEST_DIGEST={platform.digest}',
             str(context),
         ], check=True)
+        if not iidfile.is_file():
+            raise ValueError('Docker build did not produce an image ID')
         image_id = iidfile.read_text(encoding='utf-8').strip()
+    if not image_id:
+        raise ValueError('Docker build did not produce an image ID')
     data = json.loads(subprocess.check_output(
         [docker_bin, 'image', 'inspect', '--format', '{{json .}}', image_id],
         text=True,

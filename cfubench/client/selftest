@@ -118,6 +118,7 @@ def _copy_platform():
         writable_tree(REPO)
         return
     if REPO.exists():
+        writable_tree(REPO)
         shutil.rmtree(REPO)
     _log("staging /platform/repo into /scratch/repo")
     shutil.copytree(PLATFORM, REPO, symlinks=True)

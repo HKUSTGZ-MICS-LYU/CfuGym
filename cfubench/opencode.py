@@ -28,9 +28,12 @@ def _docker_remove(container_name):
     docker = shutil.which('docker')
     if not docker:
         return
-    subprocess.run([docker, 'rm', '-f', container_name],
-                   stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                   stderr=subprocess.DEVNULL, timeout=30, env=_docker_env())
+    try:
+        subprocess.run([docker, 'rm', '-f', container_name],
+                       stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                       stderr=subprocess.DEVNULL, timeout=30, env=_docker_env())
+    except (OSError, subprocess.SubprocessError):
+        pass
 
 
 def sandbox(work, binary, *, network=False, config=None, control_socket=None,

@@ -148,6 +148,19 @@ class PlatformImageTest(unittest.TestCase):
         self.assertIn("PLATFORM_MANIFEST_DIGEST=sha256:fixture", seen["argv"])
         self.assertEqual(result["image_id"], "sha256:image-id")
 
+    def test_image_build_rejects_empty_iidfile(self):
+        snapshot_root = self.base / "platform"
+        (snapshot_root / "cpu").mkdir(parents=True)
+        (snapshot_root / "cpu/MiCoSoc.scala").write_text("// SoC\n")
+        snapshot = SimpleNamespace(root=snapshot_root, digest="sha256:fixture")
+        with mock.patch.object(image_build.shutil, "which", return_value="/usr/bin/docker"), \
+             mock.patch.object(image_build.subprocess, "run",
+                               return_value=SimpleNamespace(returncode=0)), \
+             mock.patch.object(image_build.subprocess, "check_output") as check:
+            with self.assertRaisesRegex(ValueError, "did not produce an image ID"):
+                image_build.build_image("cfubench/solver:test", snapshot=snapshot)
+        check.assert_not_called()
+
     def test_docker_image_digest_uses_one_inspect_and_keeps_docker_env(self):
         image = {
             "Id": "sha256:image-id",
@@ -192,6 +205,11 @@ class PlatformImageTest(unittest.TestCase):
         self.assertNotIn("FAKE_SECRET", calls[0][1]["env"])
         self.assertEqual(calls[1][0][:3], ["/usr/bin/docker", "rm", "-f"])
         self.assertEqual(calls[1][1]["env"]["DOCKER_HOST"], "unix:///tmp/docker.sock")
+
+    def test_docker_remove_is_best_effort(self):
+        with mock.patch.object(opencode.shutil, "which", return_value="/usr/bin/docker"), \
+             mock.patch.object(opencode.subprocess, "run", side_effect=OSError("daemon gone")):
+            opencode._docker_remove("cfubench-test")
 
     def test_public_self_test_stub_replaces_only_masked_body(self):
         path = Path(__file__).resolve().parents[2] / "cfubench" / "client" / "selftest"
