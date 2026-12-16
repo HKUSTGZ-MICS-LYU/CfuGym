@@ -2,13 +2,20 @@
 
 CfuGym-Bench evaluates how coding agents work across software and hardware. Its first task family is **RISC-V custom function unit (CFU) optimization**: given a C workload and a fixed processor platform, implement an accelerator and the software that calls it. Does it produce the right result? How many cycles does it save? What hardware does it cost?
 
-**Status: migration in progress.** This repository contains the VexiiRiscv/MiCo platform, workloads, standalone CFU checks and an optional LangGraph reference solver. The agent-independent sandbox, submission service and replay CLI are [planned](benchmark_docs/06-migration.md), not installed. The reference solver's tool permissions do not isolate an arbitrary shell.
+**Status: local pilot.** [Run OpenCode on Embench](benchmark_docs/pilot.md) or prepare a task for manual editing. The pilot covers 19 co-design tasks, SpinalHDL, Verilog and Amaranth, and the Yosys and Vivado cost paths. It isolates the solver with Linux Bubblewrap. Grading still executes reviewed code on a trusted local worker; this is not a public submission service.
+
+```bash
+python3 -m cfubench list
+python3 -m cfubench prepare --task crc32 --hw-lang verilog --cost-backend yosys
+```
+
+These commands require PyYAML, the pinned Embench checkout and `sw/embench`, but no model or EDA tools. The [pilot guide](benchmark_docs/pilot.md) covers dependencies, network access, submission and replay.
 
 ## Start here
 
 | Goal | Read |
 | --- | --- |
-| Explore a real workload | [Six custom workloads](benchmarks/custom/README.md) · [Hamming distance search](benchmarks/custom/src/popcount-hamming/popcount_hamming.c) |
+| Explore a real workload | [19 Embench tasks](benchmark_docs/pilot.md#task-set) · [Additional custom workloads outside the pilot](benchmarks/custom/README.md) |
 | Reuse checks without starting a model | [CFU modules](agents/README.md) |
 | Understand the proposed benchmark | [Design overview](benchmark_docs/README.md) · [Worked submission](benchmark_docs/02-contracts.md) · [CFU scoring](benchmark_docs/05-cfu.md) |
 | Reproduce earlier experiments | [Reference solver](agents/LEGACY.md) · [Experiment matrix](docs/agent_pass_at_k_experiment_matrix.md) |

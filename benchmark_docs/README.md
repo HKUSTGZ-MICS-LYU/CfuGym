@@ -2,7 +2,7 @@
 
 **Build a grader that works without an agent first.** A human, a script, a coding CLI and the reference solver should get the same verdict for the same task revision and submitted bytes. Keep CFU co-design as the first specialist track. Use an ordinary software repair task to catch hardware assumptions in the core.
 
-**Status:** proposed architecture based on `agent_v2` at `9e7ed47b`. [Standalone checks](../agents/README.md) and [opt-in solver imports](../agents/LEGACY.md) exist. The `cfubench` CLI, managed sandbox and independent replay service below are proposed interfaces.
+**Runnable now:** [OpenCode × Embench local pilot](pilot.md), [standalone checks](../agents/README.md) and the [reference solver](../agents/LEGACY.md). Use `python3 -m cfubench` from the checkout. The numbered documents below describe the target architecture, not the current CLI or a production trust guarantee.
 
 | Decision | Document |
 | --- | --- |

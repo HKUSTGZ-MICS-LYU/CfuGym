@@ -2,6 +2,8 @@
 
 [Overview](README.md) · [Sampling and scoring](02-contracts.md) · [Rollout](06-migration.md)
 
+The [current pilot](pilot.md) reuses the 19 Embench fixtures in all three hardware languages. The separate hidden-input task below is a proposal, not part of that set.
+
 ## Keep two tracks separate
 
 | | `cfu-replay` — migration control | `cfu-hidden` — proposed new protocol |

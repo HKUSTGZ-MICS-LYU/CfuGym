@@ -4,7 +4,7 @@
 
 ## Implementation order
 
-Keep the legacy CLI operational while the new one is built. P0 has started; **P1–P6 are proposals**, not delivered software. The platform team can work on P1–P3 while hardware maintainers prepare P4 controls after the format is locked. P5 requires both P2 and P4.
+Keep the legacy CLI operational while the new one is built. P0 has started. The [local pilot](pilot.md) implements a narrow path through P1–P4: public workspaces, OpenCode, file receipts and local CFU replay. It does not complete these phases. The platform team can work on P1–P3 while hardware maintainers prepare P4 controls after the format is locked. P5 requires both P2 and P4.
 
 | Phase | Deliverables | Acceptance and fallback |
 | --- | --- | --- |

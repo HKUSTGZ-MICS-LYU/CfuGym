@@ -2,6 +2,8 @@
 
 [Overview](README.md) · [Tasks and receipts](02-contracts.md) · [Sandbox requirements](03-sandbox.md)
 
+For the implemented OpenCode adapter and its explicit local grading step, see the [pilot guide](pilot.md). The generic recipes in this document are design targets.
+
 ## Minimal interface
 
 An agent needs **an instruction, a working directory and a completion signal**. It can read, edit, build, test and explore alternatives in `/work`, with temporary files in `/scratch`. The platform does not interpret conversation history, parse a final summary as a diff or mandate a tool sequence. Public checks, submission and grading have separate owners.

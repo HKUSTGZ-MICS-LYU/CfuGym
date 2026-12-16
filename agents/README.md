@@ -1,6 +1,6 @@
 # CFU checks and reference solver
 
-Use the standalone checks when you need CFU evidence without running a model. The original solver is optional: its workflow, prompts and provider API are not requirements for new tasks. The [agent interface](../benchmark_docs/04-agents.md) is a proposal, not a sandbox available today.
+Use the standalone checks when you need CFU evidence without running a model. The original solver is optional: its workflow, prompts and provider API are not requirements for new tasks. The [OpenCode pilot](../benchmark_docs/pilot.md) uses the existing validation stages separately from the solver graph. The broader [agent interface](../benchmark_docs/04-agents.md) remains a proposal.
 
 ## Standalone imports
 
