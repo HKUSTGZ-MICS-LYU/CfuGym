@@ -1,7 +1,8 @@
 # 09 · Future repair track (opt-in multi-round submissions)
 
-Status: design only. The default `cfubench` protocol remains one sealed
-submission and one hidden grade; a repair track is not implemented yet.
+Status: implemented as an opt-in command. The default `cfubench` protocol
+remains one sealed submission and one hidden grade; the repair track is
+`python3 -m cfubench repair ...`.
 
 ## Why it is separate
 
@@ -17,33 +18,52 @@ The legacy `--max-iters` belongs to the old in-process CfuDesignAgent repair
 loop. It is not the same contract as a sealed cfubench submission and must not
 be silently added to `grade`.
 
-## Proposed opt-in contract
+## Implemented opt-in contract
 
-- Add an explicit controller command such as
-  `python3 -m cfubench repair --task ... --max-rounds N ...` (or an explicit
-  `run --track repair` flag), separate from `run`/`grade` defaults.
-- Pre-register before round 1: round count, wall/token/artifact budgets,
-  feedback whitelist, final-score selection rule (`last` or `best`), and that
-  results are labelled as the repair track rather than the default benchmark.
+- Add an explicit controller command:
+
+```bash
+python3 -m cfubench repair --task crc32 --hw-lang verilog \
+  --llm-config deepseek-flash --allow-network --image cfubench/solver:p2 \
+  --max-rounds 3 --mode repair --select best --keep-rounds 2 \
+  --seed-from best \
+  --max-llm-calls 200 --max-total-tokens 5000000
+```
+
+`--mode repair` stops after a passing round; `--mode optimize` continues to
+`--max-rounds` even after a pass. `--max-llm-calls` and `--max-total-tokens`
+are track-wide totals, not per-round limits. `--select best` chooses the
+highest-ranked report (passing first, then speedup, then fewer Yosys cells);
+`--select last` chooses the final round. The pre-registered rules are written
+to the track record before round 1.
+
+`--seed-from best` (default) carries the current best scored candidate into the
+next round, so an optimizing round cannot regress the work tree permanently;
+`--seed-from last` carries the most recently sealed candidate instead.
+
 - Each round creates a new immutable run directory and receipt, seeded from the
   previous candidate workspace. A round cannot overwrite an earlier receipt.
-- Never expose hidden verifier source, private driver source, raw logs or
-  unbounded gates. The feedback whitelist may contain only the frozen verdict
-  fields explicitly allowed by the repair-track contract; public self-test
-  evidence can be returned without exposing hidden cases.
-- Controller records one `repair.json` with per-round run ID, receipt digest,
-  sanitized feedback digest, grade-report path, budget usage and the
-  pre-registered final selection.
-- If hidden-style feedback is enabled, the track and report metadata mark
-  `track: "repair"` and `hidden_feedback: true`; do not mix these results with
-  single-submit benchmark results.
+  The bounded feedback and report copies live under `<track-id>-track/`.
+- Only the whitelisted J metrics (`status`, stage/reason, reference/CFU cycles,
+  speedup, correctness flags and Yosys cell counts) are returned. Hidden
+  verifier source, private driver source, raw logs, raw result values and
+  unbounded gate payloads are never included.
+- Controller records `repair.json` with per-round run ID, receipt digest,
+  sanitized feedback path, report path, usage and budget totals, and the
+  final selection.
+- Results are labelled as the explicit repair/optimize track and must not be
+  mixed with default single-submit benchmark results.
+- Storage: every round's `scratch/` and `home/` are removed immediately after
+  grading (this includes large sbt/Verilator caches and selftest build trees).
+  Only the last `--keep-rounds` round roots plus the current best round are
+  retained; older roots are removed while their small report/feedback copies
+  remain under the track directory. No images are built by the loop.
+- Reports are tagged with `track: {kind: "repair", track_id, mode, round}` and
+  are not silently mixed with default single-submit reports.
 
-## Implementation order
+## Remaining follow-up
 
-1. Finish the P3 single-round acceptance matrix and isolation hardening.
-2. Add a pure feedback sanitizer and its disclosure tests: no verifier marker,
-   no private source, no logs, bounded JSON.
-3. Add the opt-in round controller with immutable receipts, budget accounting,
-   deterministic round IDs and final-selection tests.
-4. Run a real API smoke repair only after the single-round path is accepted and
-   the feedback sanitizer is tested.
+The sanitizer and one-round controller tests are in
+`agents/tests/test_repair_track.py`. Remaining hardening is to include the
+multi-container Zone B split before exposing the repair track to adversarial
+solver code; the default single-submit `grade` boundary is unchanged.

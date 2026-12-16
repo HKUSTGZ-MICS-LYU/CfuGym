@@ -495,7 +495,8 @@ def judge(task, job, out_dir, observations=None, *, host_run_dir=None, vivado_ru
             "gates": {"reference": reference_gate, "sim": sim_gate, "cost": cost_gate}}
 
 
-def _base_report(task, receipt, task_record, evaluation, actual_image, allow_drift):
+def _base_report(task, receipt, task_record, evaluation, actual_image, allow_drift,
+                 track=None):
     platform_record = dict(task_record.get("platform") or {})
     recorded_image = platform_record.get("image_digest")
     platform_record["image_digest"] = actual_image
@@ -515,6 +516,8 @@ def _base_report(task, receipt, task_record, evaluation, actual_image, allow_dri
         "verifier_isolation": "in_process",
         "platform_drift_allowed": bool(allow_drift),
     }
+    if track is not None:
+        report["track"] = track
     if task.cost_backend == "vivado":
         report["vivado_slots"] = resource_slots.vivado_slots()
     return report
@@ -533,7 +536,7 @@ def _publish(root, report):
     return report
 
 
-def grade(root, *, image, grade_timeout=3600, allow_platform_drift=False):
+def grade(root, *, image, grade_timeout=3600, allow_platform_drift=False, track=None):
     root = Path(root)
     if isinstance(grade_timeout, bool) or not isinstance(grade_timeout, int) or grade_timeout <= 0:
         raise ValueError("grade timeout must be a positive integer")
@@ -558,7 +561,8 @@ def grade(root, *, image, grade_timeout=3600, allow_platform_drift=False):
                 "use --allow-platform-drift for local debugging"
             )
     evaluation = "bench_" + uuid4().hex
-    base = _base_report(task, receipt, task_record, evaluation, actual_image, allow_platform_drift)
+    base = _base_report(task, receipt, task_record, evaluation, actual_image,
+                        allow_platform_drift, track)
     try:
         state, pending = grading._check_state(task, evaluation, sources)
     except grading.InvalidSubmission as exc:

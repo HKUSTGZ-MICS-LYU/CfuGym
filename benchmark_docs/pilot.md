@@ -283,6 +283,30 @@ Do not treat it as a defense against adversarial host-code mutation of the
 in-container observations; splitting generator and verification into separate
 containers is the planned hardening step.
 
+### Explicit repair/optimize track
+
+The default `run`/`submit`/`grade` protocol is still one sealed answer and one
+hidden grade. For controlled experiments that need bounded J feedback, use the
+separate `repair` command:
+
+```bash
+python3 -m cfubench repair --task crc32 --hw-lang verilog \
+  --llm-config deepseek-flash --allow-network --image cfubench/solver:p2 \
+  --max-rounds 3 --mode optimize --select best --keep-rounds 2 \
+  --seed-from best \
+  --max-llm-calls 200 --max-total-tokens 5000000
+```
+
+Each round creates a fresh receipt and returns only a whitelisted set of
+verdict metrics to the next round; raw logs, hidden verifier source, private
+drivers and raw result values are not returned. `--mode repair` stops after a
+pass; `--mode optimize` continues to the round limit. LLM budgets are
+track-wide totals. To keep local disk use bounded, every round deletes
+`scratch/` and `home/` immediately after grading and retains only the recent
+`--keep-rounds` roots plus the current best round; small report/feedback copies
+remain under `<track-id>-track/`. See
+[09-repair-track.md](09-repair-track.md).
+
 `prepare` and `run` record the allowlisted platform manifest digest in
 `task.json` and `recipe.json`. Before `grade --trusted-local` executes candidate
 code, it compares that recorded digest with the current platform snapshot and

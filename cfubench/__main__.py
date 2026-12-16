@@ -43,6 +43,41 @@ def parser():
             cmd.add_argument('--allow-network', action='store_true', help='share host network (open track only)')
             cmd.add_argument('--timeout', type=int, default=1800, help='solve budget in seconds')
             cmd.add_argument('--image', help='run OpenCode inside this immutable P2 solver image (default: bwrap)')
+    cmd = sub.add_parser('repair', help='opt-in multi-round repair/optimize track with bounded J feedback')
+    cmd.add_argument('--task', required=True, choices=embench.TASKS)
+    cmd.add_argument('--hw-lang', choices=embench.LANGUAGES, default='spinal')
+    cmd.add_argument('--cost-backend', choices=embench.BACKENDS, default='yosys')
+    cmd.add_argument('--fpga-part', default=embench.Task.fpga_part)
+    cmd.add_argument('--target-frequency-mhz', type=float, default=embench.Task.target_frequency_mhz)
+    cmd.add_argument('--max-yosys-cells', type=int, default=embench.Task.max_yosys_cells)
+    cmd.add_argument('--eda-timeout', type=int, default=embench.Task.eda_timeout)
+    cmd.add_argument('--vivado-threads', type=int, default=embench.Task.vivado_threads)
+    cmd.add_argument('--run-id', default=None, help='track ID (default: generated)')
+    cmd.add_argument('--prompt-file', type=Path, help='extra UTF-8 solver instructions')
+    cmd.add_argument('--agent', choices=['opencode'], default='opencode')
+    cmd.add_argument('--opencode-bin', default='opencode')
+    cmd.add_argument('--model', default=None, help='provider/model for a direct --config run')
+    cmd.add_argument('--config', type=Path, help='dedicated solver-visible OpenCode JSON config')
+    cmd.add_argument('--llm-config', default=None,
+                     help='host-only original-style LLM config: name under agents/llm_configs or JSON path')
+    cmd.add_argument('--max-llm-calls', type=int, default=0,
+                     help='track-wide host proxy call limit (0 = unlimited)')
+    cmd.add_argument('--max-total-tokens', type=int, default=0,
+                     help='track-wide host proxy total-token limit (0 = unlimited)')
+    cmd.add_argument('--allow-network', action='store_true', help='share host network (open track only)')
+    cmd.add_argument('--timeout', type=int, default=1800, help='per-round solve budget in seconds')
+    cmd.add_argument('--image', required=True, help='immutable solver image for both solving and Zone B grading')
+    cmd.add_argument('--grade-timeout', type=int, default=3600,
+                     help='total wall-clock limit for each Zone B grading container')
+    cmd.add_argument('--mode', choices=('repair', 'optimize'), default='repair',
+                     help='repair stops on a pass; optimize continues to max rounds')
+    cmd.add_argument('--max-rounds', type=int, default=3, help='maximum sealed rounds')
+    cmd.add_argument('--select', choices=('best', 'last'), default='best',
+                     help='final round selection rule')
+    cmd.add_argument('--seed-from', choices=('best', 'last'), default='best',
+                     help='candidate carried into the next round')
+    cmd.add_argument('--keep-rounds', type=int, default=2,
+                     help='number of recent round roots to keep; scratch/home are always pruned')
     for action, help_text in [('submit', 'seal a manually edited workspace'),
                               ('check', 'validate a sealed submission without running candidate code'),
                               ('grade', 'compile, simulate and estimate cost in a trusted environment')]:
@@ -148,6 +183,9 @@ def dispatch(args):
     if args.command == 'list':
         embench.check_suite()
         return {'tasks': embench.TASKS, 'languages': embench.LANGUAGES, 'backends': embench.BACKENDS}
+    if args.command == 'repair':
+        from . import repair
+        return repair.dispatch(args, run_agent=run_managed)
     run_id = args.run_id or uuid4().hex
     root = runs.run_dir(run_id)
     if args.command in ('prepare', 'run'):
@@ -237,7 +275,8 @@ def main(argv=None):
         print(f'cfubench: {exc}', file=sys.stderr)
         return 2
     print(json.dumps(result, indent=2))
-    return int(result.get('status') in ('failed', 'invalid', 'infra_error'))
+    return int(result.get('status') in ('failed', 'invalid', 'infra_error',
+                                         'agent_error', 'timeout'))
 
 
 if __name__ == '__main__':
