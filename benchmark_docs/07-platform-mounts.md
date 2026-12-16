@@ -10,8 +10,19 @@ and the managed OpenCode sandbox mounts the allowlisted snapshot at
 immutable solver image with the allowlisted platform, pinned toolchains and
 prewarmed caches, `run --image` uses the Docker sandbox, and
 `cfubench/client/selftest` provides the public offline CRC32 self-test across
-spinal, verilog and amaranth. P3 (clean Zone B grading worker from the same
-manifest) remains planned. The P2 image currently uses the source-build
+spinal, verilog and amaranth. P3's clean Zone B grading worker is implemented
+for the Yosys path: `grade --image` runs reference/candidate builds, simulations
+and Yosys observations in a fresh read-only, no-network container from the same
+image, while Zone J validates the outputs and owns the verdict. Frozen SoC
+inputs for the Vivado backend are staged and validated on the host after the
+Yosys precheck; the full cross-language acceptance matrix and cold-replay
+comparison remain verification work. The current Zone B worker uses one
+container and one UID for reference, candidate generators, simulation and
+Yosys; it isolates the host and eliminates toolchain drift, but does not defend
+against a malicious Scala/Amaranth generator mutating the shared writable
+scratch or grading harness. Reports record `worker_isolation:
+"single-container"`; splitting generator/verification stages into separate
+containers remains hardening work. The P2 image currently uses the source-build
 SpinalHDL profile with prewarmed read-only dependency caches; prebuilding
 SpinalHDL artifacts for `SPINALHDL_FROM_SOURCE=0` remains a future cold-start
 optimization.
@@ -40,7 +51,8 @@ host directories.
 
 - **Vivado stays out of Zone A by default.** Commercial licenses, license keys,
   image size and run duration make Vivado inappropriate for an untrusted solver
-  sandbox; Vivado remains a Zone B (grader) tool only.
+  sandbox; Vivado remains a grader-side tool only, with frozen SoC inputs
+  validated and run by Zone J after the Zone B Yosys precheck.
 - `/scratch` is the writable build/test area (with `/tmp` bound to
   `/scratch/tmp` or backed by a bounded `tmpfs` plus `TMPDIR=/scratch/tmp` so
   JVM/GCC/Verilator scratch files do not exhaust memory or violate the
@@ -263,6 +275,15 @@ Official verification stays strictly aligned with
    - Bind `platform.manifest_digest` into task/grade records and verify that the
      mounted platform does not alter reference scores, leak private markers, or
      enable cheating.
+
+   Implemented core: `cfubench/worker/grade_worker.py` is mounted read-only at
+   `/opt/cfubench-grade`, runs with `/grade/input` read-only and `/grade/out`
+   writable, and emits raw observations. `cfubench/docker_grade.py` performs
+   static admission before starting the container, binds the immutable image
+   ID, validates platform/image drift, and independently re-parses the
+   observations on the host. The image has `/grade/input`, `/grade/out` and
+   `/opt/cfubench-grade` mountpoints; only the public solver image is reused, so
+   the private verifier never enters the Zone A solver image or `/work`.
 
 Acceptance tests for P1: `/platform/repo` contains the pinned CPU/SoC,
 `build.sbt`, `.jvmopts`, `project/`, `sw/Makefile`, `sw/MiCo-Lib`, `sw/embench`,

@@ -49,8 +49,12 @@ def parser():
         cmd = sub.add_parser(action, help=help_text)
         cmd.add_argument('run_id')
         if action == 'grade':
-            cmd.add_argument('--trusted-local', required=True, action='store_true',
-                             help='execute reviewed candidate code on this worker, outside the solver sandbox')
+            executor = cmd.add_mutually_exclusive_group(required=True)
+            executor.add_argument('--trusted-local', action='store_true',
+                                  help='execute reviewed candidate code on this worker, outside the solver sandbox')
+            executor.add_argument('--image', help='run grading in a read-only Zone B container from this image')
+            cmd.add_argument('--grade-timeout', type=int, default=3600,
+                             help='total wall-clock limit for the Zone B grading container')
             cmd.add_argument('--isolated-sim', action=argparse.BooleanOptionalAction, default=None,
                              help='release the sbt lock before simulation (pilot default: enabled)')
             cmd.add_argument('--sim-slots', type=int, help='concurrent simulator slots per checkout (1..16)')
@@ -207,8 +211,15 @@ def dispatch(args):
         return {'run_id': run_id, 'status': 'sealed', 'candidate_digest': receipt['candidate_digest']}
     from . import grading
     with grade_environment(args):
-        report = grading.grade(root, execute=args.command == 'grade',
-                               allow_platform_drift=getattr(args, 'allow_platform_drift', False))
+        if args.command == 'grade' and getattr(args, 'image', None):
+            from . import docker_grade
+            report = docker_grade.grade(
+                root, image=args.image, grade_timeout=args.grade_timeout,
+                allow_platform_drift=getattr(args, 'allow_platform_drift', False),
+            )
+        else:
+            report = grading.grade(root, execute=args.command == 'grade',
+                                   allow_platform_drift=getattr(args, 'allow_platform_drift', False))
     return {'run_id': run_id, 'result': str(root / (report['evaluation_id'] + '.json')),
             **{key: value for key, value in report.items() if key != 'gates'}}
 

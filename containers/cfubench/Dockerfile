@@ -33,6 +33,7 @@ RUN python3 -m pip install --no-cache-dir --break-system-packages \
 
 RUN mkdir -p /opt/toolchains/bin /opt/toolchains/cache /opt/cfubench /platform \
              /work /scratch/tmp /home/agent /run/cfubench /config /tmp \
+             /grade/input /grade/out /opt/cfubench-grade \
  && for tool in java sbt python3 make yosys riscv64-unknown-elf-gcc \
               riscv64-unknown-elf-objdump verilator gcc g++ cc; do \
       case "$tool" in \

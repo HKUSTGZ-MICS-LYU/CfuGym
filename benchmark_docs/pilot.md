@@ -12,7 +12,7 @@ Run all commands from the checkout root. The executable interface is `python3 -m
    python3 -m cfubench list
    ```
 
-2. For `run`, install Linux Bubblewrap (`bwrap`) with working user namespaces and a standalone OpenCode executable. The adapter targets the `opencode run --standalone --format json --auto --model ...` interface, tested with v2.5.1. A script pointing to a host-only Node installation is not a standalone executable. Use `--opencode-bin` to select a binary. To use the P2 toolchain sandbox instead, install Docker and build the solver image with `python3 -m cfubench.image_build --tag cfubench/solver:p2`; the Docker CLI must be usable by the current user (or via `sg docker`).
+2. For `run`, install Linux Bubblewrap (`bwrap`) with working user namespaces and a standalone OpenCode executable. The adapter targets the `opencode run --standalone --format json --auto --model ...` interface, tested with v2.5.1. A script pointing to a host-only Node installation is not a standalone executable. Use `--opencode-bin` to select a binary. To use the P2 toolchain sandbox instead, install Docker and build the solver image with `python3 -m cfubench.image_build --tag cfubench/solver:p2`; the Docker CLI must be usable by the current user (or via `sg docker`). `grade --image` also requires Docker and that image; its Zone B worker runs the reference, candidate and Yosys steps in the image, while the host still needs the Python/LangGraph bridge for static admission and judging.
 3. For `check` and `grade`, activate the existing development environment (`conda activate mico_env` here). The bridge imports the legacy verification modules, including LangGraph dependencies, but never runs the solver graph, prompts, LLM calls or repair loop. `check` does not compile or simulate. `grade` needs JDK/sbt, RISC-V GCC, Make, Verilator, Yosys and the [hardware prerequisites](../skills/cfu-designer/references/validation-flow.md). Amaranth needs its Python environment. Vivado requires the matching installation, part and license.
 
 ## Task set
@@ -122,11 +122,13 @@ contains no Vivado, no hidden verifier and no private driver. P2 verification
 covers CRC32 in all three hardware languages; other tasks with task-specific
 patches or private drivers may still need public harness work.
 
-The P2 image uses GCC 13.2 with picolibc (`--specs=picolibc.specs`), while the
-current `grade --trusted-local` path still uses the host toolchain/newlib until
-P3 runs grading inside the same image. Do not compare P2 self-test cycle counts
-or verifier behavior directly with host `grade` results, especially for
-workloads using `printf`, floating point or math-library functions. The image
+The P2 image uses GCC 13.2 with picolibc (`--specs=picolibc.specs`). The new
+`grade --image` path uses that same image for both reference and candidate
+builds, so its cycle and verifier observations are comparable within a
+container grade. `grade --trusted-local` still uses the host toolchain/newlib;
+do not compare P2/image cycle counts or verifier behavior directly with
+`--trusted-local` results, especially for workloads using `printf`, floating
+point or math-library functions. The image
 uses the source-build SpinalHDL profile with prewarmed dependency caches;
 precompiled SpinalHDL artifacts and `simWorkspace` reuse remain future
 cold-start optimizations.
@@ -242,6 +244,7 @@ Use the host commands separately for the remaining stages:
 ```bash
 python3 -m cfubench check <run-id>   # validate a sealed submission (static)
 python3 -m cfubench grade <run-id> --trusted-local  # build/simulate/cost
+python3 -m cfubench grade <run-id> --image cfubench/solver:p2  # isolated Zone B
 ```
 
 ## Check and grade a sealed answer
@@ -251,18 +254,42 @@ python3 -m cfubench check crc-oc
 # Inspect the actual sources inside submission.json, not the mutable work directory.
 # On a disposable worker, only after reviewing and trusting the submitted code:
 python3 -m cfubench grade crc-oc --trusted-local
+# Or grade in a fresh read-only Zone B container from the solver image:
+python3 -m cfubench grade crc-oc --image cfubench/solver:p2
 ```
 
-Each call rebuilds a private workspace from the [receipt](../cfubench/runs.py), not the live solver tree. `admitted` means the declared paths, source changes and applicable integrity and usage checks passed. It does not guarantee semantic correctness. Spinal fixed-result lint is not available for Verilog or Amaranth. Without a frozen ISA declaration the three-way encoding proof is not claimed. Candidate compilation and Python/Scala generators execute **outside** Bubblewrap during trusted local grading.
+Each call rebuilds a private workspace from the [receipt](../cfubench/runs.py), not the live solver tree. `admitted` means the declared paths, source changes and applicable integrity and usage checks passed. It does not guarantee semantic correctness. Spinal fixed-result lint is not available for Verilog or Amaranth. Without a frozen ISA declaration the three-way encoding proof is not claimed. Candidate compilation and Python/Scala generators execute **outside** Bubblewrap during trusted local grading; with `--image`, they execute inside the read-only, no-network Zone B container.
 
 The [grader](../cfubench/grading.py) runs an uninstrumented reference build and simulation, SoC generation, candidate build and simulation, then cost. Embench uses `cold_single_invocation_v2`. Both correctness and a speedup of at least 1.05× are required. A correct but slow design can still receive diagnostic cost results; it cannot pass. Invalid or incorrect designs do not proceed to cost.
+
+`grade --image` uses the same steps in `cfubench/worker/grade_worker.py` and a
+host-side judge in `cfubench/docker_grade.py`. Static admission runs before the
+container starts; the container has `--network none`, a read-only root
+filesystem, dropped capabilities, no-new-privileges, UID/GID isolation and
+PID/memory/CPU limits. It receives only the private grade input, the read-only
+worker script and disposable output/scratch directories. Reports record
+`worker_mode: "docker-zone-b"`, `verifier_isolation: "in_process"` and
+`trust: "isolated-local-container"` (or `local-development` when
+`--allow-platform-drift` is used); current reports also record
+`worker_isolation: "single-container"`. The `--image` and `--trusted-local` modes are
+mutually exclusive, and `--image` grades against the image ID and platform
+manifest recorded by `prepare`/`run` (or the image label matching the recorded
+manifest).
+
+The single-container worker keeps all candidate build/generation code off the
+host and out of the Zone A solver, but candidate Scala/Amaranth generator code
+still shares one writable scratch tree and UID with the reference harness.
+Do not treat it as a defense against adversarial host-code mutation of the
+in-container observations; splitting generator and verification into separate
+containers is the planned hardening step.
 
 `prepare` and `run` record the allowlisted platform manifest digest in
 `task.json` and `recipe.json`. Before `grade --trusted-local` executes candidate
 code, it compares that recorded digest with the current platform snapshot and
-refuses on mismatch. `--allow-platform-drift` exists only for local debugging
-and does not validate an OCI image or move grading into the P2 image; that is
-P3 work.
+refuses on mismatch. `grade --image` additionally validates the immutable image
+ID and the image's platform label; when a task records `image_digest`, the
+target image must match it. `--allow-platform-drift` exists only for local
+debugging and downgrades the report trust instead of silently accepting drift.
 
 - **Yosys:** standalone `AgentCfu` generic mapped cells, default `--max-yosys-cells 100000`.
 - **Vivado:** mandatory standalone Yosys precheck, then the frozen SoC RTL and ROM files for Vivado PPA. Defaults: `--fpga-part xcau25p-ffvb676-2-e`, `--target-frequency-mhz 100`, `--vivado-threads 4`, `--eda-timeout 3600`. See [Vivado evidence](../docs/cfu_agent_vivado_ppa.md). Set options at `prepare` or `run`, not during replay.
