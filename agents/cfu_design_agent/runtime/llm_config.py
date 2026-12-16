@@ -6,7 +6,8 @@ Precedence for each field (highest wins):
 - model:     config "model" > CFU_AGENT_MODEL > DEFAULT_MODEL
 - base_url:  config "base_url" > OPENAI_BASE_URL
 - api_mode:  CFU_AGENT_LLM_API > config "api_mode" > "auto"
-- temperature / timeout: from config, with defaults.
+- temperature / timeout: from config; temperature defaults to 0.7.
+- thinking / reasoning_effort: thinking is on by default, with high effort.
 """
 
 from __future__ import annotations
@@ -17,6 +18,7 @@ from pathlib import Path
 from typing import Any
 
 from .llm import (
+    DEFAULT_TEMPERATURE,
     DEFAULT_MODEL,
     DEFAULT_REASONING_EFFORT,
     DEFAULT_REASONING_SUMMARY,
@@ -87,9 +89,10 @@ def resolve_config(name: str, data: dict[str, Any]) -> dict[str, Any]:
     temperature = data.get("temperature")
     timeout = data.get("timeout")
 
-    # Thinking is off unless the config opts in. ``reasoning_effort`` (or its
-    # ``effort`` alias) also implies thinking; ``thinking_body`` overrides the
-    # gateway-specific switch shape sent as chat ``extra_body``.
+    # Thinking is on by default; ``thinking: false`` disables it.
+    # ``reasoning_effort`` (or its ``effort`` alias) overrides the default
+    # high effort; ``thinking_body`` overrides the gateway-specific switch
+    # shape sent as chat ``extra_body``.
     effort = data.get("reasoning_effort")
     if effort is None:
         effort = data.get("effort")
@@ -105,7 +108,7 @@ def resolve_config(name: str, data: dict[str, Any]) -> dict[str, Any]:
 
     thinking_raw = data.get("thinking")
     if thinking_raw is None:
-        thinking = effort is not None
+        thinking = True
     else:
         thinking = _coerce_bool(thinking_raw, "thinking")
     if thinking and effort is None:
@@ -168,7 +171,7 @@ def resolve_config(name: str, data: dict[str, Any]) -> dict[str, Any]:
         "base_url": base_url,
         "api_key": api_key or None,
         "api_mode": api_mode,
-        "temperature": temperature if isinstance(temperature, (int, float)) else 0,
+        "temperature": temperature if isinstance(temperature, (int, float)) else DEFAULT_TEMPERATURE,
         "timeout": int(timeout) if isinstance(timeout, (int, float)) else 120,
         "thinking": thinking,
         "reasoning_effort": effort,
@@ -194,16 +197,17 @@ def effective_config(workdir: Path, name: str) -> dict[str, Any]:
 
 
 def env_only_config(name: str) -> dict[str, Any]:
-    return resolve_config(
-        name,
-        {
-            "model": os.environ.get("CFU_AGENT_MODEL", ""),
-            "base_url": os.environ.get("OPENAI_BASE_URL", ""),
-            "api_key_env": "OPENAI_API_KEY",
-            "api_mode": os.environ.get("CFU_AGENT_LLM_API", "auto"),
-            "thinking": os.environ.get("CFU_AGENT_THINKING", ""),
-            "reasoning_effort": os.environ.get("CFU_AGENT_REASONING_EFFORT", ""),
-            "reasoning_summary": os.environ.get("CFU_AGENT_REASONING_SUMMARY", ""),
-            "description": "Environment-only config (no JSON file).",
-        },
-    )
+    data: dict[str, Any] = {
+        "model": os.environ.get("CFU_AGENT_MODEL", ""),
+        "base_url": os.environ.get("OPENAI_BASE_URL", ""),
+        "api_key_env": "OPENAI_API_KEY",
+        "api_mode": os.environ.get("CFU_AGENT_LLM_API", "auto"),
+        "description": "Environment-only config (no JSON file).",
+    }
+    for key, env_name in (("thinking", "CFU_AGENT_THINKING"),
+                          ("reasoning_effort", "CFU_AGENT_REASONING_EFFORT"),
+                          ("reasoning_summary", "CFU_AGENT_REASONING_SUMMARY")):
+        value = os.environ.get(env_name, "").strip()
+        if value:
+            data[key] = value
+    return resolve_config(name, data)

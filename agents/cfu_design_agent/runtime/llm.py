@@ -19,10 +19,11 @@ from typing import Any, Callable
 from . import context_budget, failures, processes, request_audit, source_visibility, tools as tools_mod
 
 DEFAULT_MODEL = "gpt-5"
-# Reasoning/thinking is OFF unless a config opts in. ``reasoning_effort`` values
-# follow the OpenAI spelling; ``thinking_body`` lets a gateway use its own switch
-# shape (default: {"thinking": {"type": "enabled"}}).
-DEFAULT_REASONING_EFFORT = "medium"
+DEFAULT_TEMPERATURE = 0.7
+# Reasoning/thinking is ON by default. Set ``thinking: false`` to opt out.
+# ``reasoning_effort`` follows the OpenAI spelling; ``thinking_body`` lets a
+# gateway use its own switch shape.
+DEFAULT_REASONING_EFFORT = "high"
 VALID_REASONING_EFFORTS = ("minimal", "low", "medium", "high")
 # OpenAI/Azure reasoning models hide chain-of-thought and expose a summary only
 # when the Responses request asks for one; "auto" lets the provider choose.
@@ -1367,7 +1368,8 @@ class OpenAiTextClient:
         )
         self.api_key = cfg.get("api_key") or os.environ.get("OPENAI_API_KEY")
         self.base_url = cfg.get("base_url") or os.environ.get("OPENAI_BASE_URL")
-        self.temperature = cfg.get("temperature")
+        self.temperature = (cfg.get("temperature") if cfg.get("temperature") is not None
+                            else DEFAULT_TEMPERATURE)
         self.timeout = cfg.get("timeout")
         self.window_config = {key: cfg[key] for key in ("context_window_tokens", "output_reserve_tokens")
                               if cfg.get(key) is not None}
@@ -1389,12 +1391,12 @@ class OpenAiTextClient:
         self._responses_unsupported = False
         self._responses_fallback_reason = ""
         self._last_round_mode = "chat"
-        # Thinking defaults to off: no reasoning parameter is sent unless the
-        # config sets "thinking": true or an explicit effort (mirrors
-        # resolve_config, so direct client construction behaves the same).
+        # Thinking defaults to on with high effort. An explicit thinking=false
+        # disables both the switch and the effort. This mirrors resolve_config,
+        # so direct client construction behaves the same.
         effort = cfg.get("reasoning_effort")
         thinking_raw = cfg.get("thinking")
-        self.thinking = bool(effort) if thinking_raw is None else bool(thinking_raw)
+        self.thinking = True if thinking_raw is None else bool(thinking_raw)
         self.reasoning_effort = (
             str(effort)
             if self.thinking and effort

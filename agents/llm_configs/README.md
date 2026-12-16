@@ -20,10 +20,10 @@ python3 agents/run_cfu_agent.py --task "..." --llm-config deepseek --dry-run
 | `api_key` | no | Inline key (for local testing only) | `api_key_env`, then `OPENAI_API_KEY` |
 | `api_key_env` | no | Env var to read the key from, e.g. `DEEPSEEK_API_KEY` | `OPENAI_API_KEY` |
 | `api_mode` | no | `auto` \| `responses` \| `chat` | `CFU_AGENT_LLM_API`, then `auto` |
-| `temperature` | no | Sampling temperature | `0` |
+| `temperature` | no | Sampling temperature | `0.7` |
 | `timeout` | no | Request timeout in seconds | `120` |
-| `thinking` | no | Request model reasoning/thinking (`true`/`false`) | `false` (off) |
-| `reasoning_effort` | no | Thinking effort: `minimal` \| `low` \| `medium` \| `high` | `medium` when thinking is on |
+| `thinking` | no | Request model reasoning/thinking (`true`/`false`) | `true` (on) |
+| `reasoning_effort` | no | Thinking effort: `minimal` \| `low` \| `medium` \| `high` | `high` when thinking is on |
 | `reasoning_summary` | no | Responses `reasoning.summary`: `auto` \| `concise` \| `detailed`, or `""` to disable | `auto` when thinking is on |
 | `stream` | no | Stream output tokens (live progress, per-chunk read timeout) | `true` |
 | `thinking_body` | no | Exact `extra_body` used to enable thinking on a chat endpoint | `{"thinking": {"type": "enabled"}}` |
@@ -59,18 +59,18 @@ The effective value is recorded in `run.yaml` under `llm_request` as
 
 ## Thinking / reasoning
 
-Thinking is **off by default**: no reasoning parameter is sent and the client
-behaves exactly as before. Opt in per config:
+Thinking is **on by default with High effort** and temperature `0.7`. Disable it
+per config when a gateway or model does not support reasoning:
 
 ```json
 {
   "model": "DeepSeek-V4-Pro",
-  "thinking": true,
-  "reasoning_effort": "high"
+  "thinking": false,
+  "temperature": 0.7
 }
 ```
 
-- `"thinking": true` alone uses `reasoning_effort: "medium"`.
+- `"thinking": true` alone uses `reasoning_effort: "high"`.
 - Setting only `reasoning_effort` (no `thinking` key) implies thinking is on.
 - `"thinking": false` always wins: any `reasoning_effort` is ignored.
 - Chat requests send `extra_body` (default `{"thinking": {"type": "enabled"},
@@ -124,7 +124,7 @@ For each field, the highest-precedence source wins:
 - `model`: `model` > `CFU_AGENT_MODEL` > `gpt-5`
 - `base_url`: `base_url` > `OPENAI_BASE_URL`
 - `api_mode`: `CFU_AGENT_LLM_API` > `api_mode` > `auto`
-- `thinking`: config `thinking` > `false`; `reasoning_effort` implies thinking on
+- `thinking`: config `thinking` > `true`; `reasoning_effort` implies thinking on
 - `reasoning_summary`: config `reasoning_summary` > `CFU_AGENT_REASONING_SUMMARY` > `auto` when thinking is on
 
 Prefer `api_key_env` over an inline `api_key` so secrets stay out of the repo;

@@ -677,7 +677,8 @@ class LlmProxy:
     def _apply_locked_chat_params(self, payload: dict[str, Any]) -> dict[str, Any]:
         out = dict(payload)
         out["model"] = self.target_model
-        out["temperature"] = self.cfg.get("temperature", 0)
+        temperature = self.cfg.get("temperature")
+        out["temperature"] = 0.7 if temperature is None else temperature
         reserve = self.cfg.get("output_reserve_tokens")
         if isinstance(reserve, int) and reserve > 0:
             out["max_completion_tokens"] = reserve
@@ -687,8 +688,7 @@ class LlmProxy:
                 out.update(thinking_body)
             else:
                 out["thinking"] = {"type": "enabled"}
-            if self.cfg.get("reasoning_effort") and "reasoning_effort" not in out:
-                out["reasoning_effort"] = self.cfg["reasoning_effort"]
+            out.setdefault("reasoning_effort", self.cfg.get("reasoning_effort") or "high")
         else:
             out.pop("reasoning_effort", None)
         if out.get("stream"):
@@ -704,7 +704,7 @@ class LlmProxy:
         if isinstance(reserve, int) and reserve > 0:
             out["max_output_tokens"] = reserve
         if self.cfg.get("thinking"):
-            reasoning = {"effort": self.cfg.get("reasoning_effort") or "medium"}
+            reasoning = {"effort": self.cfg.get("reasoning_effort") or "high"}
             if self.cfg.get("reasoning_summary"):
                 reasoning["summary"] = self.cfg["reasoning_summary"]
             out["reasoning"] = reasoning
@@ -721,7 +721,8 @@ class LlmProxy:
         elif "max_tokens" not in out:
             out["max_tokens"] = 4096
         if "temperature" not in out or self.cfg.get("temperature") is not None:
-            out["temperature"] = self.cfg.get("temperature", 0)
+            temperature = self.cfg.get("temperature")
+            out["temperature"] = 0.7 if temperature is None else temperature
         return out
 
     def _upstream_request(

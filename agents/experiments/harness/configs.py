@@ -12,8 +12,8 @@ def materialize_configs(
 ) -> dict[str, dict]:
     """Copy each base LLM config with an explicit ``temperature``.
 
-    The stock configs leave temperature unset (= 0), which would collapse the R
-    repeats into the same trajectory and make pass@k meaningless.  Generated
+    The stock configs now default to 0.7; an experiment supplies an explicit
+    temperature so repeats stay reproducible and sweeps can vary it. Generated
     files land beside the bases (agents/llm_configs is gitignored) and are never
     written back to the tracked/edited base config.
     """

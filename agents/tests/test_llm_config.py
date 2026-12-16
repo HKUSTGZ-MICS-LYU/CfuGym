@@ -186,22 +186,23 @@ class LlmConfigTest(unittest.TestCase):
 
 
 class ThinkingConfigTest(unittest.TestCase):
-    def test_thinking_defaults_off(self) -> None:
+    def test_thinking_defaults_on_with_high_effort(self) -> None:
         from agents.cfu_design_agent.runtime.llm_config import resolve_config
 
         cfg = resolve_config("default", {})
-        self.assertFalse(cfg["thinking"])
-        self.assertIsNone(cfg["reasoning_effort"])
+        self.assertTrue(cfg["thinking"])
+        self.assertEqual(cfg["reasoning_effort"], "high")
+        self.assertEqual(cfg["temperature"], 0.7)
 
     def test_thinking_and_effort_resolution(self) -> None:
         from agents.cfu_design_agent.runtime.llm_config import resolve_config
 
         cases = [
-            ({"thinking": True}, True, "medium"),
+            ({"thinking": True}, True, "high"),
             ({"thinking": True, "reasoning_effort": "high"}, True, "high"),
             ({"reasoning_effort": "low"}, True, "low"),          # effort implies thinking
             ({"thinking": False, "reasoning_effort": "high"}, False, None),
-            ({"thinking": "true"}, True, "medium"),
+            ({"thinking": "true"}, True, "high"),
             ({"thinking": "off"}, False, None),
         ]
         for data, expected_thinking, expected_effort in cases:
@@ -250,9 +251,16 @@ class ThinkingConfigTest(unittest.TestCase):
         self.assertEqual(client.reasoning_effort, "low")
 
     def test_thinking_off_sends_no_reasoning_parameters(self) -> None:
-        kwargs = self._chat_kwargs({})
+        kwargs = self._chat_kwargs({"thinking": False})
         self.assertNotIn("extra_body", kwargs)
         self.assertNotIn("reasoning_effort", kwargs)
+        self.assertEqual(kwargs["temperature"], 0.7)
+
+    def test_default_thinking_sends_high_effort_and_temperature(self) -> None:
+        kwargs = self._chat_kwargs({})
+        self.assertEqual(kwargs["extra_body"]["reasoning_effort"], "high")
+        self.assertIn("thinking", kwargs["extra_body"])
+        self.assertEqual(kwargs["temperature"], 0.7)
 
     def test_thinking_on_sends_gateway_switch_and_effort(self) -> None:
         kwargs = self._chat_kwargs({"thinking": True, "reasoning_effort": "high"})
@@ -346,11 +354,11 @@ class ThinkingConfigTest(unittest.TestCase):
 
         self.assertEqual(
             reasoning_for({"thinking": True, "reasoning_summary": "detailed"}),
-            {"effort": "medium", "summary": "detailed"},
+            {"effort": "high", "summary": "detailed"},
         )
         self.assertEqual(
             reasoning_for({"thinking": True, "reasoning_summary": ""}),
-            {"effort": "medium"},
+            {"effort": "high"},
         )
         self.assertIsNone(reasoning_for({"thinking": False}))
 

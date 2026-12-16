@@ -61,7 +61,9 @@ so a local file there is not committed. The key stays on the host:
   "base_url": "https://api.deepseek.com/v1",
   "api_key_env": "DEEPSEEK_API_KEY",
   "api_mode": "chat",
-  "temperature": 0,
+  "temperature": 0.7,
+  "thinking": true,
+  "reasoning_effort": "high",
   "timeout": 120
 }
 ```
