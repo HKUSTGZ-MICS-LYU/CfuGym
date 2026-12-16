@@ -9,11 +9,12 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest import mock
 
 from agents.cfu_design_agent.runtime import source_visibility, tools
-from cfubench import __main__ as cli, broker, embench, grading, opencode, runs
+from cfubench import __main__ as cli, broker, embench, grading, opencode, platform_snapshot, runs
 
 
 class PilotTest(unittest.TestCase):
@@ -209,7 +210,15 @@ echo '{"type":"finish"}'
             "run", "--task", "crc32", "--run-id", "broker-wired", "--hw-lang", "verilog",
             "--model", "local/fake", "--opencode-bin", str(binary),
         ])
-        with mock.patch.dict(os.environ, FAKE_PRIVATE_TOKEN="forbidden"):
+        platform = self.base / "platform"
+        platform.mkdir()
+        (platform / "cpu").mkdir()
+        (platform / "cpu/MiCoSoc.scala").write_text("// fixture\n")
+        (platform / "ext/SpinalHDL").mkdir(parents=True)
+        (platform / "ext/SpinalHDL/core.scala").write_text("// fixture\n")
+        with mock.patch.object(platform_snapshot, "ensure_snapshot",
+                               return_value=SimpleNamespace(digest="sha256:fixture", root=platform)), \
+             mock.patch.dict(os.environ, FAKE_PRIVATE_TOKEN="forbidden"):
             result = cli.dispatch(args)
         self.assertEqual(result["status"], "sealed")
         root = runs.run_dir("broker-wired")
@@ -250,10 +259,47 @@ echo '{"type":"finish"}'
         binary.chmod(0o700)
         args = ['run', '--task', 'crc32', '--run-id', 'stub', '--hw-lang', 'verilog',
                 '--model', 'local/fake', '--opencode-bin', str(binary)]
-        with mock.patch.dict(os.environ, FAKE_PRIVATE_TOKEN='forbidden'):
+        platform = self.base / 'platform'
+        platform.mkdir()
+        with mock.patch.object(platform_snapshot, 'ensure_snapshot',
+                               return_value=SimpleNamespace(digest='sha256:fixture', root=platform)), \
+             mock.patch.dict(os.environ, FAKE_PRIVATE_TOKEN='forbidden'):
             result = cli.dispatch(cli.parser().parse_args(args))
         self.assertEqual(result['status'], 'sealed')
         self.assertFalse((runs.run_dir('stub') / 'work/.git').exists())
+
+    @unittest.skipUnless(shutil.which('bwrap'), 'requires Linux bubblewrap')
+    def test_platform_sources_are_mounted_read_only(self):
+        platform = self.base / 'platform'
+        (platform / 'cpu').mkdir(parents=True)
+        (platform / 'cpu/MiCoSoc.scala').write_text('// cpu source\n')
+        (platform / 'ext/SpinalHDL').mkdir(parents=True)
+        (platform / 'ext/SpinalHDL/core.scala').write_text('// spinal source\n')
+        binary = self.base / 'fake-opencode-platform'
+        binary.write_text('''#!/bin/sh
+set -eu
+test -r /platform/repo/cpu/MiCoSoc.scala
+test -r /platform/repo/ext/SpinalHDL/core.scala
+if echo x > /platform/repo/cpu/MiCoSoc.scala 2>/dev/null; then
+  echo "platform mount is writable" >&2
+  exit 15
+fi
+echo '// edit' >> design/AgentCfuVerilog.v
+echo '// edit' >> src/crc_32.c
+echo '{"type":"finish"}'
+''')
+        binary.chmod(0o700)
+        args = cli.parser().parse_args([
+            "run", "--task", "crc32", "--run-id", "platform-ro", "--hw-lang", "verilog",
+            "--model", "local/fake", "--opencode-bin", str(binary),
+        ])
+        with mock.patch.object(platform_snapshot, 'ensure_snapshot',
+                               return_value=SimpleNamespace(digest='sha256:fixture', root=platform)):
+            result = cli.dispatch(args)
+        self.assertEqual(result['status'], 'sealed')
+        root = runs.run_dir('platform-ro')
+        self.assertEqual(json.loads((root / 'task.json').read_text())['platform'],
+                         {'manifest_digest': 'sha256:fixture'})
 
     def test_cost_does_not_upgrade_slow_or_incorrect_design(self):
         for reason in ('speedup_floor', 'result_mismatch', 'passed'):

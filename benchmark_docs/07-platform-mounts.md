@@ -2,6 +2,12 @@
 
 [Overview](README.md) · [Pilot](pilot.md) · [Sandbox boundaries](03-sandbox.md)
 
+**Implementation status:** P1 is implemented in `cfubench/platform_snapshot.py`
+and the managed OpenCode sandbox mounts the allowlisted snapshot at
+`/platform/repo`; its manifest digest is recorded in `task.json` and
+`recipe.json`. P2+ (toolchain image, `/scratch` build/self-test profile, OCI
+grader worker) remains planned.
+
 ## Current boundary
 
 The pilot mounts only the task's public `/work` tree. A Spinal task therefore

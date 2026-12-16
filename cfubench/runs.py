@@ -51,20 +51,24 @@ def run_dir(run_id):
     return path
 
 
-def task_record(task, originals, references):
-    return {'schema': 'embench/1', 'task': asdict(task),
-            'measurement': suite.embench.measurement_parameters(),
-            'inputs': manifest({**originals, **references}), 'editable': sorted(originals)}
+def task_record(task, originals, references, platform=None):
+    record = {'schema': 'embench/1', 'task': asdict(task),
+              'measurement': suite.embench.measurement_parameters(),
+              'inputs': manifest({**originals, **references}), 'editable': sorted(originals)}
+    if platform is not None:
+        record['platform'] = platform
+    return record
 
 
-def prepare(task, run_id, *, extra='', recipe=None):
+def prepare(task, run_id, *, extra='', recipe=None, platform=None):
     originals, references = task.sources()
-    record = task_record(task, originals, references)
+    record = task_record(task, originals, references, platform)
     instruction = task.instruction(originals) + ('\n\n' + extra if extra else '')
     root = run_dir(run_id)
     root.mkdir(parents=True, mode=0o700)
     publish(root / 'task.json', record)
-    publish(root / 'recipe.json', {'instruction': instruction, 'agent': recipe})
+    publish(root / 'recipe.json', {'instruction': instruction, 'agent': recipe,
+                                    **({'platform': platform} if platform is not None else {})})
     for name, text in suite.public_view({**references, **originals}).items():
         path = root / 'work' / name
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -113,7 +117,7 @@ def _load(root):
     record = json.loads((root / 'task.json').read_text())
     task = suite.Task(**record['task'])
     originals, references = task.sources()
-    if record != task_record(task, originals, references):
+    if record != task_record(task, originals, references, record.get('platform')):
         raise ValueError('task or baseline changed; prepare a new run')
     return task, record, originals, references
 

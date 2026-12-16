@@ -8,10 +8,11 @@ from pathlib import Path
 import shutil
 import tempfile
 import threading
+from types import SimpleNamespace
 import unittest
 from unittest import mock
 
-from cfubench import __main__ as cli, llm_config, llm_proxy, runs
+from cfubench import __main__ as cli, llm_config, llm_proxy, platform_snapshot, runs
 
 
 class FakeUpstream(BaseHTTPRequestHandler):
@@ -154,7 +155,11 @@ echo '{"type":"finish"}'
             "run", "--task", "crc32", "--run-id", "llm-wired", "--hw-lang", "verilog",
             "--llm-config", str(self.config), "--allow-network", "--opencode-bin", str(binary),
         ])
-        with mock.patch.dict(os.environ, FAKE_PRIVATE_TOKEN="forbidden"):
+        platform = self.base / "platform"
+        platform.mkdir()
+        with mock.patch.object(platform_snapshot, "ensure_snapshot",
+                               return_value=SimpleNamespace(digest="sha256:fixture", root=platform)), \
+             mock.patch.dict(os.environ, FAKE_PRIVATE_TOKEN="forbidden"):
             result = cli.dispatch(args)
         self.assertEqual(result["status"], "sealed")
         root = runs.run_dir("llm-wired")

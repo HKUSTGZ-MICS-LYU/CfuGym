@@ -9,7 +9,8 @@ import time
 from . import runs
 
 
-def sandbox(work, binary, *, network=False, config=None, control_socket=None, client_path=None):
+def sandbox(work, binary, *, network=False, config=None, control_socket=None,
+            client_path=None, platform_repo=None):
     executable = shutil.which(binary)
     if not executable or not Path(executable).is_file() or not shutil.which('bwrap'):
         raise ValueError('OpenCode and bubblewrap (bwrap) are required; no unsandboxed fallback')
@@ -41,14 +42,20 @@ def sandbox(work, binary, *, network=False, config=None, control_socket=None, cl
                  '/run/cfubench/control.sock',
                  '--setenv', 'CFUBENCH_CONTROL_SOCK', '/run/cfubench/control.sock',
                  '--ro-bind', str(Path(client_path).resolve()), '/opt/cfubench/bench']
+    if platform_repo:
+        source = Path(platform_repo)
+        if not source.is_dir():
+            raise ValueError('platform snapshot is missing')
+        argv += ['--dir', '/platform', '--ro-bind', str(source.resolve()), '/platform/repo']
     return argv + ['--ro-bind', str(Path(executable).resolve()), '/opt/opencode',
                    '--bind', str(work.resolve()), '/work', '--chdir', '/work', '--', '/opt/opencode']
 
 
 def solve(root, instruction, *, binary, model, timeout, network, config,
-          control_socket=None, client_path=None):
+          control_socket=None, client_path=None, platform_repo=None):
     command = sandbox(root / 'work', binary, network=network, config=config,
-                      control_socket=control_socket, client_path=client_path)
+                      control_socket=control_socket, client_path=client_path,
+                      platform_repo=platform_repo)
     argv = command + ['run', '--standalone', '--format', 'json', '--auto', '--model', model, instruction]
     start = time.monotonic()
     status = 'agent_error'

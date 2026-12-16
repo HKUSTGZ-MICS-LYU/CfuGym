@@ -48,6 +48,27 @@ python3 -m cfubench submit crc-demo
 
 ## Option B: run OpenCode
 
+### Read-only platform source view (P1)
+
+Every managed `run` builds a content-addressed, allowlisted platform snapshot
+from the current checkout and mounts it read-only at `/platform/repo`. The
+snapshot contains the public CPU/SoC sources, `build.sbt`, `.jvmopts`, `project/`,
+required `sw/MiCo-Lib`/`sw/embench` inputs, Embench support headers, `ext/rvls`
+bindings and `ext/SpinalHDL` sources; the `platform.manifest.json` records every
+file hash, source commit and submodule revision. The manifest digest is written
+to `task.json` and `recipe.json`.
+
+The snapshot builder rejects symlinks and never includes `.git`, build outputs,
+`agents/`, `cfubench/`, `docs/`, `skills/`, original `benchmarks/embench-iot/src`
+or private verifier/reference files. It is cached under
+`agents/generated/platform/` and reused by content digest. The mount is read-only;
+the solver's `/work` remains unchanged.
+
+This is only P1: the toolchain, `/scratch` build area, public self-test stub and
+the immutable OCI build/self-test image are not part of this release yet. The
+Agent can read the platform and CPU/SoC sources, but cannot compile or simulate
+the full project inside the sandbox.
+
 ### Original-style API-key config (host proxy)
 
 Reuse the `agents/llm_configs/*.json` schema from the reference project. Files in

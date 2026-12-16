@@ -10,7 +10,7 @@ import secrets
 import sys
 from uuid import uuid4
 
-from . import broker, embench, llm_config, llm_proxy, opencode, runs
+from . import broker, embench, llm_config, llm_proxy, opencode, platform_snapshot, runs
 
 
 def parser():
@@ -65,7 +65,8 @@ def _write_private_json(path: Path, value: dict) -> None:
         handle.write('\n')
 
 
-def run_with_proxy(root: Path, instruction: str, args, cfg: dict, control=None) -> None:
+def run_with_proxy(root: Path, instruction: str, args, cfg: dict, control=None,
+                   platform_repo=None) -> None:
     """Run OpenCode against a loopback proxy that owns the upstream API key."""
     token = secrets.token_urlsafe(24)
     budget = llm_proxy.BudgetPolicy(max_llm_calls=args.max_llm_calls,
@@ -82,7 +83,8 @@ def run_with_proxy(root: Path, instruction: str, args, cfg: dict, control=None) 
                            model='cfubench/target', timeout=args.timeout,
                            config=config_path, network=args.allow_network,
                            control_socket=control.socket_path if control else None,
-                           client_path=control.client_path if control else None)
+                           client_path=control.client_path if control else None,
+                           platform_repo=platform_repo)
         finally:
             runs.publish(root / 'llm_usage.json', {
                 'config': llm_config.describe(cfg, args.llm_config),
@@ -92,15 +94,16 @@ def run_with_proxy(root: Path, instruction: str, args, cfg: dict, control=None) 
             })
 
 
-def run_managed(root: Path, instruction: str, args, cfg=None) -> None:
+def run_managed(root: Path, instruction: str, args, cfg=None, platform_repo=None) -> None:
     """Run an agent with both the explicit check/submit endpoint and optional proxy."""
     with broker.ControlBroker(root) as control:
         if cfg is not None:
-            run_with_proxy(root, instruction, args, cfg, control=control)
+            run_with_proxy(root, instruction, args, cfg, control=control, platform_repo=platform_repo)
         else:
             opencode.solve(root, instruction, binary=args.opencode_bin, model=args.model,
                            timeout=args.timeout, config=args.config, network=args.allow_network,
-                           control_socket=control.socket_path, client_path=control.client_path)
+                           control_socket=control.socket_path, client_path=control.client_path,
+                           platform_repo=platform_repo)
 
 
 @contextmanager
@@ -165,11 +168,18 @@ def dispatch(args):
                     raise ValueError('expected provider/model, or use --llm-config')
                 recipe = {'name': args.agent, 'model': args.model, 'timeout': args.timeout,
                           'network': args.allow_network, 'custom_config': bool(args.config)}
-        root, instruction = runs.prepare(task, run_id, extra=extra, recipe=recipe)
+        platform_obj = None
+        platform_info = None
+        if args.command == 'run':
+            platform_obj = platform_snapshot.ensure_snapshot()
+            platform_info = {'manifest_digest': platform_obj.digest}
+        root, instruction = runs.prepare(task, run_id, extra=extra, recipe=recipe,
+                                         platform=platform_info)
         if args.command == 'prepare':
             return {'run_id': run_id, 'instruction': instruction, 'workspace': str(root / 'work')}
         print(f'OpenCode run: {run_id}', file=sys.stderr, flush=True)
-        run_managed(root, instruction, args, cfg if args.llm_config else None)
+        run_managed(root, instruction, args, cfg if args.llm_config else None,
+                    platform_repo=platform_obj.root)
     if args.command in ('run', 'submit'):
         if args.command == 'run' and (root / 'submission.json').exists():
             receipt = runs.replay(root)[1]

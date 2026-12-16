@@ -1,5 +1,6 @@
 """Bridge to the existing CFU validators. No graph, LLM, repair or optimization run."""
 
+import json
 from uuid import uuid4
 
 from agents.cfu_design_agent.benchmark import embench, embench_integrity
@@ -155,9 +156,12 @@ def check_sources(task, evaluation, sources):
 def grade(root, *, execute=False):
     task, receipt, sources = runs.replay(root)
     evaluation = 'bench_' + uuid4().hex
+    task_record = json.loads((root / 'task.json').read_text())
     report = {'evaluation_id': evaluation, 'candidate_digest': receipt['candidate_digest'],
               'task_digest': receipt['task_digest'], 'cost_backend': task.cost_backend,
               'hw_lang': task.hw_lang, 'task': task.name, 'trust': 'local-development'}
+    if task_record.get('platform'):
+        report['platform'] = task_record['platform']
     try:
         if execute:
             report['sim_protocol'] = isolated_sim.protocol()
