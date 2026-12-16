@@ -1,0 +1,282 @@
+#!/usr/bin/env python3
+"""Public, offline self-test for one Embench task inside the solver image.
+
+This helper deliberately uses only /platform/repo, /work and /scratch. It
+replaces masked verifier bodies with an explicit public stub, so a successful
+run proves that the candidate hardware and workload compile and simulate; it
+is never an official correctness verdict. The hidden verifier remains in the
+private grading worker.
+"""
+
+import argparse
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+import time
+
+
+PLATFORM = Path(os.environ.get("CFUBENCH_PLATFORM", "/platform/repo"))
+WORK = Path(os.environ.get("CFUBENCH_WORK", "/work"))
+SCRATCH = Path(os.environ.get("CFUBENCH_SCRATCH", "/scratch"))
+REPO = SCRATCH / "repo"
+RUN_REL = "agents/generated/selftest"
+LOGS = SCRATCH / "logs"
+MARKER_FRAGMENT = "body hidden from agent"
+MAIN = r'''#include <stdio.h>
+#include "support.h"
+#ifndef EMBENCH_NAME
+#define EMBENCH_NAME unknown
+#endif
+#define CFUBENCH_STR2(x) #x
+#define CFUBENCH_STR(x) CFUBENCH_STR2(x)
+int main(void) {
+  int result;
+  int correct;
+  initialise_board();
+  initialise_benchmark();
+  start_trigger();
+  result = benchmark();
+  stop_trigger();
+  correct = verify_benchmark(result);
+  printf("PUBLIC_SELFTEST benchmark=%s result=%d verify=%d\n",
+         CFUBENCH_STR(EMBENCH_NAME), result, correct);
+  return !correct;
+}
+'''
+
+
+def _log(message):
+    print(message, flush=True)
+
+
+def _seed_caches():
+    """Seed the per-run writable caches from the image's read-only copies."""
+    home = Path(os.environ.get("HOME", "/home/agent"))
+    source = Path("/opt/toolchains/cache")
+    if not source.is_dir():
+        return
+    home.mkdir(parents=True, exist_ok=True)
+    for name, target in (("sbt", home / ".sbt"), ("coursier", home / ".cache/coursier"),
+                         ("ivy2", home / ".ivy2")):
+        src = source / name
+        if not src.is_dir() or (target / ".seeded").exists():
+            continue
+        target.mkdir(parents=True, exist_ok=True)
+        shutil.copytree(src, target, dirs_exist_ok=True)
+        subprocess.run(["chmod", "-R", "u+w", str(target)], check=True)
+        (target / ".seeded").write_text("seeded\n", encoding="utf-8")
+    os.environ.setdefault("SBT_OPTS", f"-Dsbt.boot.directory={home}/.sbt/boot -Dsbt.ivy.home={home}/.ivy2")
+    os.environ.setdefault("COURSIER_CACHE", str(home / ".cache/coursier"))
+
+
+def _run(label, argv, timeout, *, cwd=None):
+    LOGS.mkdir(parents=True, exist_ok=True)
+    path = LOGS / f"selftest-{label}.log"
+    _log(f"[{label}] running")
+    start = time.monotonic()
+    with path.open("w", encoding="utf-8") as stream:
+        stream.write("$ " + " ".join(argv) + "\n\n")
+        stream.flush()
+        try:
+            proc = subprocess.run(argv, cwd=cwd, env=os.environ, stdin=subprocess.DEVNULL,
+                                  stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                                  timeout=timeout)
+        except subprocess.TimeoutExpired as exc:
+            stream.write((exc.stdout or "") if isinstance(exc.stdout, str) else (exc.stdout or b"").decode("utf-8", "replace"))
+            stream.write(f"\n[timeout after {timeout}s]\n")
+            _log(f"[{label}] timeout after {timeout}s; see {path}")
+            return None, path
+        stream.write(proc.stdout)
+        stream.flush()
+    elapsed = time.monotonic() - start
+    if proc.returncode:
+        _log(f"[{label}] failed (exit {proc.returncode}, {elapsed:.1f}s); see {path}")
+        tail = proc.stdout.splitlines()[-40:]
+        if tail:
+            _log("\n".join(tail))
+        return proc.returncode, path
+    _log(f"[{label}] ok ({elapsed:.1f}s)")
+    return 0, path
+
+
+def _copy_platform():
+    if (REPO / "build.sbt").is_file():
+        return
+    if REPO.exists():
+        shutil.rmtree(REPO)
+    _log("staging /platform/repo into /scratch/repo")
+    shutil.copytree(PLATFORM, REPO, symlinks=True)
+
+
+def _copy_tree_sources(source, target):
+    if not source.is_dir():
+        raise ValueError(f"missing workspace directory: {source}")
+    for path in sorted(source.iterdir()):
+        if path.is_file():
+            shutil.copy2(path, target / path.name)
+
+
+def _public_source(text):
+    """Replace a masked verifier body with an explicit public stub."""
+    found = False
+    while True:
+        index = text.find(MARKER_FRAGMENT)
+        if index < 0:
+            break
+        start = text.rfind("{", 0, index)
+        end = text.find("}", index)
+        if start < 0 or end < 0:
+            break
+        replacement = (
+            "\n  /* Public self-test stub. Official grading uses the hidden verifier. */\n"
+            "  return 1;\n"
+        )
+        text = text[:start + 1] + replacement + text[end:]
+        found = True
+    return text, found
+
+
+def _stage(task, language):
+    _copy_platform()
+    run_root = REPO / RUN_REL
+    if run_root.exists():
+        shutil.rmtree(run_root)
+    work = run_root / "workspace"
+    design = work / "design"
+    design.mkdir(parents=True)
+    needed = {
+        "spinal": ("AgentCfu.scala", "AgentCfuFiber.scala"),
+        "verilog": ("AgentCfuVerilog.v",),
+        "amaranth": ("AgentCfuAmaranth.py",),
+    }[language]
+    for name in needed:
+        source = WORK / "design" / name
+        if not source.is_file() or not source.read_text(errors="replace").strip():
+            raise ValueError(f"missing or empty design file: {name}")
+        shutil.copy2(source, design / name)
+
+    cfg = work / f"embench_{task}" / "cfu"
+    for name in ("src", "support", "board", "include"):
+        (cfg / name).mkdir(parents=True)
+    _copy_tree_sources(WORK / "src", cfg / "src")
+    masked = False
+    for path in sorted((cfg / "src").glob("*.c")):
+        text, changed = _public_source(path.read_text(errors="replace"))
+        masked = masked or changed
+        path.write_text(text, encoding="utf-8")
+    if not masked:
+        _log("note: no masked verifier body found; this task may need a private driver")
+    _copy_tree_sources(WORK / "include", cfg / "include")
+    for name in ("beebsc.c", "beebsc.h", "support.h"):
+        shutil.copy2(PLATFORM / "benchmarks/embench-iot/support" / name, cfg / "support" / name)
+    for name in ("boardsupport.c", "boardsupport.h", "embench_obs.h"):
+        shutil.copy2(PLATFORM / "sw/embench" / name, cfg / "board" / name)
+    (cfg / "embench_main.c").write_text(MAIN, encoding="utf-8")
+    return cfg
+
+
+def _sbt_prefix(language):
+    settings = []
+    if language == "spinal":
+        settings += [
+            f'set Compile/unmanagedSourceDirectories += (Compile/baseDirectory).value / "{RUN_REL}/workspace/design"',
+            'set Compile/unmanagedSources := AgentCfuSourceFilter.sources((Compile/unmanagedSourceDirectories).value)',
+        ]
+    settings.append(
+        f'set run / baseDirectory := (Compile/baseDirectory).value / "{RUN_REL}/workspace/soc"'
+    )
+    return ["sbt", "-batch", *settings]
+
+
+def _gen_flags(language, frequency):
+    flags = [
+        "--system-frequency", str(round(frequency * 1_000_000)),
+        "--with-rvc", "--with-rvm", "--with-rdtime", "--mico-agent-cfu",
+    ]
+    if language in ("verilog", "amaranth"):
+        flags += ["--agent-cfu-verilog", f"{RUN_REL}/workspace/design/AgentCfuVerilog.v"]
+    return flags
+
+
+def _software_command(task, cfg):
+    cfg_rel = cfg.relative_to(REPO).as_posix()
+    rel = os.path.relpath(cfg_rel, "sw")
+    sources = f"{rel}/src/*.c {rel}/support/beebsc.c {rel}/board/boardsupport.c"
+    includes = f"{rel}/support {rel}/board {rel}/include"
+    flags = [
+        "-DHAVE_BOARDSUPPORT_H", "-DWARMUP_HEAT=1", "-DGLOBAL_SCALE_FACTOR=1",
+        f"-DEMBENCH_NAME={task}", "-DUSE_AGENT_CFU", "-std=gnu11",
+    ]
+    if any(Path("/usr/lib/gcc/riscv64-unknown-elf").glob("*/picolibc.specs")):
+        flags.append("--specs=picolibc.specs")
+    return [
+        "make", "-C", "sw", "TARGET=vexii_soc", "MARCH=rv32imc_zicsr_zifencei",
+        "NO_INLINE=0", f"MAIN={rel}/embench_main", f"BUILD={rel}/build",
+        f"EXTRA_SOURCES={sources}", f"EXTRA_INCLUDES={includes}",
+        f"EXTRA_CFLAGS={' '.join(flags)}", "compile",
+    ]
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--task", required=True, help="Embench task name")
+    parser.add_argument("--hw-lang", required=True, choices=("spinal", "verilog", "amaranth"))
+    parser.add_argument("--frequency-mhz", type=float, default=100.0)
+    parser.add_argument("--timeout", type=int, default=900, help="seconds per build/simulation step")
+    args = parser.parse_args(argv)
+    if not re.fullmatch(r"[a-z0-9][a-z0-9-]*", args.task):
+        parser.error("invalid task name")
+    if not PLATFORM.is_dir() or not (WORK / "design").is_dir():
+        parser.error("this helper must run inside the solver image with /platform/repo and /work")
+    _seed_caches()
+    try:
+        cfg = _stage(args.task, args.hw_lang)
+        design = REPO / RUN_REL / "workspace/design"
+        if args.hw_lang == "amaranth":
+            emitter = PLATFORM / "src/main/python/amaranth_cfu/emit_agent_cfu_amaranth.py"
+            code, _ = _run("amaranth-emit", [
+                sys.executable, str(emitter), "--src", str(design / "AgentCfuAmaranth.py"),
+                "--out", str(design / "AgentCfuVerilog.v"),
+            ], args.timeout, cwd=REPO)
+            if code:
+                return 1
+        (REPO / RUN_REL / "workspace/soc").mkdir(parents=True)
+        flags = _gen_flags(args.hw_lang, args.frequency_mhz)
+        prefix = _sbt_prefix(args.hw_lang)
+        code, _ = _run("soc", prefix + [
+            "runMain vexiiriscv.soc.mico.MiCoSocGen " + " ".join(flags)
+        ], args.timeout, cwd=REPO)
+        if code:
+            return 1
+        code, _ = _run("software", _software_command(args.task, cfg), args.timeout, cwd=REPO)
+        if code:
+            return 1
+        elf = cfg / "embench_main.elf"
+        if not elf.is_file():
+            _log("simulation skipped: software build produced no ELF")
+            return 1
+        sim_flags = [
+            "--load-elf", str(elf), *flags,
+        ]
+        code, log = _run("sim", prefix + [
+            "runMain vexiiriscv.soc.mico.MiCoSocSim " + " ".join(sim_flags)
+        ], args.timeout, cwd=REPO)
+        if code:
+            return 1
+        text = log.read_text(errors="replace")
+        if "PUBLIC_SELFTEST" not in text or "verify=1" not in text:
+            _log("simulation did not reach the public self-test marker; see the log")
+            return 1
+        _log(f"PUBLIC SELF-TEST ONLY: task={args.task} hw_lang={args.hw_lang} status=passed")
+        _log(f"logs: {LOGS}")
+        return 0
+    except (ValueError, OSError, subprocess.SubprocessError) as exc:
+        _log(f"self-test error: {exc}")
+        return 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

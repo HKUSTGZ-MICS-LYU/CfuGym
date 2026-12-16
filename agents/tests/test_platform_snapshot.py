@@ -60,7 +60,7 @@ class PlatformSnapshotTest(unittest.TestCase):
         self.assertEqual(first.root, second.root)
         self.assertEqual(len(list(self.cache.iterdir())), 1)
         first.manifest_path.write_text(
-            json.dumps({**first.manifest, "source_commit": "tampered"}),
+            json.dumps({**first.manifest, "allowlist": {"files": ["tampered"], "dirs": []}}),
             encoding="utf-8",
         )
         with self.assertRaisesRegex(ValueError, "digest mismatch"):

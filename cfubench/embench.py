@@ -73,7 +73,7 @@ class Task:
         private['include/cfu_intrinsics.h'] = (ROOT / TEMPLATE).read_text()
         return private, headers
 
-    def instruction(self, paths):
+    def instruction(self, paths, *, scratch='/tmp', self_test=None):
         return (f'Accelerate Embench {self.name} with a {self.hw_lang} RISC-V CFU and its C kernel. '
                 'Preserve exact behavior for all legal inputs. Implement custom0 intrinsics in '
                 'include/cfu_intrinsics.h and call a cfu_* datapath operation from the workload. '
@@ -82,7 +82,8 @@ class Task:
                 f'The cold single-call speedup target is {gates.MIN_EMBENCH_SPEEDUP_X100 / 100:.2f}x; '
                 f'the cost backend is {self.cost_backend}, with a {self.max_yosys_cells} generic-cell limit. '
                 f'Target frequency: {self.target_frequency_mhz:g} MHz. Edit only these files: '
-                + ', '.join(sorted(paths)) + '. Use /tmp for scratch files. '
+                + ', '.join(sorted(paths)) + f'. Use {scratch} for scratch files. '
+                + (self_test + ' ' if self_test else '') +
                 '`bench check` performs a static preflight of the current files without compiling or sealing them; '
                 '`bench submit` seals your final answer, after which you should exit. '
                 'A normal exit also seals the current files if you did not submit explicitly; no Git commit or report is required.')

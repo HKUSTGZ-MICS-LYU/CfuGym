@@ -5,9 +5,13 @@
 **Implementation status:** P1 is implemented in `cfubench/platform_snapshot.py`
 and the managed OpenCode sandbox mounts the allowlisted snapshot at
 `/platform/repo`; its manifest digest is recorded in `task.json` and
-`recipe.json`. The P2 Amaranth emitter relocation is also complete
-(`src/main/python/amaranth_cfu/emit_agent_cfu_amaranth.py`). The toolchain
-image, `/scratch` build/self-test profile and OCI grader worker remain planned.
+`recipe.json`. P2 is implemented as well: the Amaranth emitter lives in
+`src/main/python/amaranth_cfu/`, `containers/cfubench/Dockerfile` builds the
+immutable solver image with the allowlisted platform, pinned toolchains and
+prewarmed caches, `run --image` uses the Docker sandbox, and
+`cfubench/client/selftest` provides the public offline CRC32 self-test across
+spinal, verilog and amaranth. P3 (clean Zone B grading worker from the same
+manifest) remains planned.
 
 ## Current boundary
 

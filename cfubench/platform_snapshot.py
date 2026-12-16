@@ -53,6 +53,11 @@ def _canonical(value):
     return json.dumps(value, sort_keys=True, separators=(',', ':'), ensure_ascii=False).encode('utf-8')
 
 
+def _digest_payload(payload):
+    """Hash platform content, not the unrelated repository HEAD commit."""
+    return {key: value for key, value in payload.items() if key != 'source_commit'}
+
+
 def _git_metadata(root):
     def git(*args):
         return subprocess.check_output(
@@ -134,7 +139,7 @@ def _manifest(root, files, dirs):
         'allowlist': {'files': list(files), 'dirs': list(dirs)},
         'excluded_parts': sorted(SKIP_PARTS),
     }
-    digest = 'sha256:' + hashlib.sha256(_canonical(payload)).hexdigest()
+    digest = 'sha256:' + hashlib.sha256(_canonical(_digest_payload(payload))).hexdigest()
     return payload, digest
 
 
@@ -156,7 +161,7 @@ def _load(target, expected_digest):
         raise ValueError('platform manifest is not an object')
     digest = data.get('manifest_digest')
     payload = {key: value for key, value in data.items() if key != 'manifest_digest'}
-    actual = 'sha256:' + hashlib.sha256(_canonical(payload)).hexdigest()
+    actual = 'sha256:' + hashlib.sha256(_canonical(_digest_payload(payload))).hexdigest()
     if digest != actual or digest != expected_digest:
         raise ValueError('platform manifest digest mismatch')
     if target.name != digest.split(':', 1)[1]:

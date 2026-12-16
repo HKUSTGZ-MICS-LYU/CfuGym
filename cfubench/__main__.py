@@ -42,6 +42,7 @@ def parser():
                              help='host proxy total-token limit (0 = unlimited)')
             cmd.add_argument('--allow-network', action='store_true', help='share host network (open track only)')
             cmd.add_argument('--timeout', type=int, default=1800, help='solve budget in seconds')
+            cmd.add_argument('--image', help='run OpenCode inside this immutable P2 solver image (default: bwrap)')
     for action, help_text in [('submit', 'seal a manually edited workspace'),
                               ('check', 'validate a sealed submission without running candidate code'),
                               ('grade', 'compile, simulate and estimate cost in a trusted environment')]:
@@ -66,7 +67,7 @@ def _write_private_json(path: Path, value: dict) -> None:
 
 
 def run_with_proxy(root: Path, instruction: str, args, cfg: dict, control=None,
-                   platform_repo=None) -> None:
+                   platform_repo=None, image=None) -> None:
     """Run OpenCode against a loopback proxy that owns the upstream API key."""
     token = secrets.token_urlsafe(24)
     budget = llm_proxy.BudgetPolicy(max_llm_calls=args.max_llm_calls,
@@ -84,7 +85,7 @@ def run_with_proxy(root: Path, instruction: str, args, cfg: dict, control=None,
                            config=config_path, network=args.allow_network,
                            control_socket=control.socket_path if control else None,
                            client_path=control.client_path if control else None,
-                           platform_repo=platform_repo)
+                           platform_repo=platform_repo, image=image)
         finally:
             runs.publish(root / 'llm_usage.json', {
                 'config': llm_config.describe(cfg, args.llm_config),
@@ -94,16 +95,17 @@ def run_with_proxy(root: Path, instruction: str, args, cfg: dict, control=None,
             })
 
 
-def run_managed(root: Path, instruction: str, args, cfg=None, platform_repo=None) -> None:
+def run_managed(root: Path, instruction: str, args, cfg=None, platform_repo=None, image=None) -> None:
     """Run an agent with both the explicit check/submit endpoint and optional proxy."""
     with broker.ControlBroker(root) as control:
         if cfg is not None:
-            run_with_proxy(root, instruction, args, cfg, control=control, platform_repo=platform_repo)
+            run_with_proxy(root, instruction, args, cfg, control=control,
+                           platform_repo=platform_repo, image=image)
         else:
             opencode.solve(root, instruction, binary=args.opencode_bin, model=args.model,
                            timeout=args.timeout, config=args.config, network=args.allow_network,
                            control_socket=control.socket_path, client_path=control.client_path,
-                           platform_repo=platform_repo)
+                           platform_repo=platform_repo, image=image)
 
 
 @contextmanager
@@ -142,6 +144,7 @@ def dispatch(args):
                             target_frequency_mhz=args.target_frequency_mhz, max_yosys_cells=args.max_yosys_cells,
                             eda_timeout=args.eda_timeout, vivado_threads=args.vivado_threads)
         extra = args.prompt_file.read_text(encoding='utf-8') if args.prompt_file else ''
+        image = getattr(args, 'image', None)
         recipe = None
         if args.command == 'run':
             if args.timeout < 1:
@@ -170,16 +173,27 @@ def dispatch(args):
                           'network': args.allow_network, 'custom_config': bool(args.config)}
         platform_obj = None
         platform_info = None
+        image_id = None
         if args.command == 'run':
             platform_obj = platform_snapshot.ensure_snapshot()
             platform_info = {'manifest_digest': platform_obj.digest}
+            if image:
+                image_id = opencode.docker_image_digest(image, platform_digest=platform_obj.digest)
+                platform_info['image_digest'] = image_id
+        scratch = '/scratch' if image else '/tmp'
+        self_test = (
+            f'Run `selftest --task {task.name} --hw-lang {task.hw_lang}` in the sandbox for a public '
+            'compile/simulation check (it uses a public verifier stub and is not official grading). '
+            if image else None
+        )
         root, instruction = runs.prepare(task, run_id, extra=extra, recipe=recipe,
-                                         platform=platform_info)
+                                         platform=platform_info, scratch=scratch,
+                                         self_test=self_test)
         if args.command == 'prepare':
             return {'run_id': run_id, 'instruction': instruction, 'workspace': str(root / 'work')}
         print(f'OpenCode run: {run_id}', file=sys.stderr, flush=True)
         run_managed(root, instruction, args, cfg if args.llm_config else None,
-                    platform_repo=platform_obj.root)
+                    platform_repo=platform_obj.root, image=image)
     if args.command in ('run', 'submit'):
         if args.command == 'run' and (root / 'submission.json').exists():
             receipt = runs.replay(root)[1]

@@ -1,10 +1,12 @@
 """Run a standalone OpenCode CLI in a minimal Linux mount/PID namespace."""
 
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
 import time
+from uuid import uuid4
 
 from . import runs
 
@@ -51,11 +53,88 @@ def sandbox(work, binary, *, network=False, config=None, control_socket=None,
                    '--bind', str(work.resolve()), '/work', '--chdir', '/work', '--', '/opt/opencode']
 
 
+def docker_image_digest(image, *, platform_digest=None):
+    """Return the immutable image ID and enforce the platform manifest label."""
+    docker = shutil.which('docker')
+    if not docker:
+        raise ValueError('Docker CLI is required for --image')
+    try:
+        identity = subprocess.check_output(
+            [docker, 'image', 'inspect', '--format', '{{.Id}}', image],
+            text=True, env={'LANG': 'C.UTF-8'},
+        ).strip()
+        label = subprocess.check_output(
+            [docker, 'image', 'inspect', '--format',
+             '{{index .Config.Labels "cfubench.platform.manifest_digest"}}', image],
+            text=True, env={'LANG': 'C.UTF-8'},
+        ).strip()
+    except subprocess.CalledProcessError as exc:
+        raise ValueError(f'solver image not found or unreadable: {image}') from exc
+    if platform_digest is not None and label != platform_digest:
+        raise ValueError('solver image platform digest does not match this task snapshot')
+    return identity
+
+
+def docker_sandbox(root, binary, *, image, container_name, network=False, config=None,
+                   control_socket=None):
+    """Build a Docker run command for the immutable solver image (Zone A)."""
+    docker = shutil.which('docker')
+    if not docker:
+        raise ValueError('Docker CLI is required for --image')
+    executable = shutil.which(binary)
+    if not executable or not Path(executable).is_file():
+        raise ValueError('OpenCode executable is required for --image')
+    if not image:
+        raise ValueError('a solver image is required')
+    root = Path(root).resolve()
+    work = root / 'work'
+    scratch = root / 'scratch'
+    home = root / 'home'
+    for path in (scratch, home):
+        path.mkdir(mode=0o700, exist_ok=True)
+    argv = [
+        docker, 'run', '--rm', '--name', container_name,
+        '--user', f'{os.getuid()}:{os.getgid()}',
+        '--read-only', '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges',
+        '--pids-limit', os.environ.get('CFUBENCH_DOCKER_PIDS', '1024'),
+        '--memory', os.environ.get('CFUBENCH_DOCKER_MEMORY', '12g'),
+        '--cpus', os.environ.get('CFUBENCH_DOCKER_CPUS', '8'),
+        '--network', 'host' if network else 'none',
+        '--tmpfs', '/tmp:rw,exec,size=1g',
+        '--workdir', '/work',
+        '--mount', f'type=bind,source={work},target=/work',
+        '--mount', f'type=bind,source={scratch},target=/scratch',
+        '--mount', f'type=bind,source={home},target=/home/agent',
+        '--mount', f'type=bind,source={Path(executable).resolve()},target=/opt/opencode,readonly',
+        '--env', 'LANG=C.UTF-8',
+    ]
+    if config:
+        if not config.is_file() or config.suffix != '.json':
+            raise ValueError('expected a dedicated OpenCode config file')
+        argv += ['--mount',
+                 f'type=bind,source={config.resolve()},target=/config/opencode.json,readonly',
+                 '--env', 'OPENCODE_CONFIG=/config/opencode.json']
+    if control_socket:
+        source = Path(control_socket)
+        if not source.is_socket():
+            raise ValueError('control socket does not exist')
+        argv += ['--mount',
+                 f'type=bind,source={source.resolve()},target=/run/cfubench/control.sock',
+                 '--env', 'CFUBENCH_CONTROL_SOCK=/run/cfubench/control.sock']
+    return argv + [image, '/opt/opencode']
+
+
 def solve(root, instruction, *, binary, model, timeout, network, config,
-          control_socket=None, client_path=None, platform_repo=None):
-    command = sandbox(root / 'work', binary, network=network, config=config,
-                      control_socket=control_socket, client_path=client_path,
-                      platform_repo=platform_repo)
+          control_socket=None, client_path=None, platform_repo=None, image=None):
+    container_name = None
+    if image:
+        container_name = f'cfubench-{Path(root).name}-{uuid4().hex[:8]}'
+        command = docker_sandbox(root, binary, image=image, container_name=container_name,
+                                 network=network, config=config, control_socket=control_socket)
+    else:
+        command = sandbox(root / 'work', binary, network=network, config=config,
+                          control_socket=control_socket, client_path=client_path,
+                          platform_repo=platform_repo)
     argv = command + ['run', '--standalone', '--format', 'json', '--auto', '--model', model, instruction]
     start = time.monotonic()
     status = 'agent_error'
@@ -70,6 +149,13 @@ def solve(root, instruction, *, binary, model, timeout, network, config,
                 status = 'completed'
         except subprocess.TimeoutExpired:
             status = 'timeout'
+            if container_name:
+                docker = shutil.which('docker')
+                if docker:
+                    subprocess.run([docker, 'rm', '-f', container_name],
+                                   stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                   stderr=subprocess.DEVNULL, timeout=30,
+                                   env={'LANG': 'C.UTF-8'})
     # Some clients emit provider errors in JSON while exiting successfully.
     if status == 'completed':
         with (root / 'events.jsonl').open('rb') as log:
