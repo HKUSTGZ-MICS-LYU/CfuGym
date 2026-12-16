@@ -204,7 +204,8 @@ def worker_command(*, input_dir, out_dir, scratch_dir, home_dir, image, containe
 
 
 def _step_failed(steps, name):
-    return (steps.get(name) or {}).get("status") != "ok"
+    step = steps.get(name)
+    return not isinstance(step, dict) or step.get("status") != "ok"
 
 
 def _gate_reference(task, observations, steps):
@@ -234,6 +235,8 @@ def _judge_yosys(task, job, out_dir, steps):
     try:
         data = json.loads(read_output_text(out_dir, "yosys/stat.json", max_bytes=16 * 1024 * 1024))
         modules = data.get("modules", {}) if isinstance(data, dict) else {}
+        if not isinstance(modules, dict):
+            return {"ok": False, "reason": "yosys_stat_invalid", "backend": "yosys"}
         module = modules.get("\\AgentCfu") or modules.get("AgentCfu")
         cells = module.get("num_cells") if isinstance(module, dict) else None
     except (OSError, ValueError):
@@ -394,15 +397,20 @@ def judge(task, job, out_dir, observations=None, *, host_run_dir=None, vivado_ru
     cfu_observation = observations.get("cfu")
     if not isinstance(cfu_observation, dict):
         cfu_observation = {}
-    cfu_text = cfu_observation.get("stdout_tail") or ""
+    cfu_text = cfu_observation.get("stdout_tail")
+    if not isinstance(cfu_text, str):
+        cfu_text = ""
     cfu_verify = _parse_verify(cfu_text)
     cfu_cycles = _parse_cycles(cfu_text, task.name)
     cfu_status = _parse_status(cfu_text)
     reference = observations.get("reference")
     if not isinstance(reference, dict):
         reference = {}
-    ref_cycles = _parse_cycles(reference.get("stdout_tail") or "", task.name)
-    ref_verify = _parse_verify(reference.get("stdout_tail") or "")
+    reference_text = reference.get("stdout_tail")
+    if not isinstance(reference_text, str):
+        reference_text = ""
+    ref_cycles = _parse_cycles(reference_text, task.name)
+    ref_verify = _parse_verify(reference_text)
     correctness_ok = True
     reason = ""
     terminal = ""
@@ -414,6 +422,8 @@ def judge(task, job, out_dir, observations=None, *, host_run_dir=None, vivado_ru
         status_summary["ok"] = bool(status_records) and all(
             record.get("ok") is True for record in status_records
         )
+        if len(status_records) > 1:
+            status_summary["records"] = status_records
     if cfu_verify is None:
         correctness_ok, reason, terminal = False, "result_missing", "result_missing"
     elif not cfu_verify["pass"] or cfu_verify["verify"] != 1:
