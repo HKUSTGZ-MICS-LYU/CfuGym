@@ -42,26 +42,30 @@ def build_image(tag=DEFAULT_TAG, *, docker='docker', snapshot=None):
         raise ValueError(f'missing Dockerfile: {DOCKERFILE}')
     platform = snapshot or platform_snapshot.ensure_snapshot()
     with tempfile.TemporaryDirectory(prefix='cfubench-image-') as temporary:
-        context = Path(temporary)
+        temporary = Path(temporary)
+        context = temporary / 'context'
+        context.mkdir()
         shutil.copy2(DOCKERFILE, context / 'Dockerfile')
         shutil.copytree(platform.root, context / 'platform/repo')
         _copy_client(context)
+        iidfile = temporary / 'image.iid'
         subprocess.run([
             docker_bin, 'build',
             '--file', str(context / 'Dockerfile'),
             '--tag', tag,
+            '--iidfile', str(iidfile),
             '--build-arg', f'PLATFORM_MANIFEST_DIGEST={platform.digest}',
             str(context),
         ], check=True)
-    image_id = subprocess.check_output(
-        [docker_bin, 'image', 'inspect', '--format', '{{.Id}}', tag],
+        image_id = iidfile.read_text(encoding='utf-8').strip()
+    data = json.loads(subprocess.check_output(
+        [docker_bin, 'image', 'inspect', '--format', '{{json .}}', image_id],
         text=True,
-    ).strip()
-    label = subprocess.check_output(
-        [docker_bin, 'image', 'inspect', '--format',
-         '{{index .Config.Labels "cfubench.platform.manifest_digest"}}', tag],
-        text=True,
-    ).strip()
+    ))
+    if not isinstance(data, dict):
+        raise ValueError('Docker image inspect did not return an image object')
+    label = ((data.get('Config') or {}).get('Labels') or {}).get(
+        'cfubench.platform.manifest_digest')
     if label != platform.digest:
         raise ValueError('built image platform digest does not match the snapshot')
     return {'image': tag, 'image_id': image_id,

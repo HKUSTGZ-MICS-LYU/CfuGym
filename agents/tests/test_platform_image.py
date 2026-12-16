@@ -3,6 +3,7 @@
 import importlib.machinery
 import importlib.util
 import json
+import os
 from pathlib import Path
 import shutil
 import tempfile
@@ -81,7 +82,10 @@ class PlatformImageTest(unittest.TestCase):
         self.assertEqual(result["status"], "sealed")
         self.assertEqual(seen["image"], "sha256:image-id")
         self.assertIn("Use /scratch for scratch files", seen["instruction"])
-        self.assertIn("selftest --task crc32 --hw-lang verilog", seen["instruction"])
+        self.assertIn(
+            "selftest --task crc32 --hw-lang verilog --frequency-mhz 100",
+            seen["instruction"],
+        )
         root = self.base / "runs" / "image-wired"
         self.assertEqual(
             json.loads((root / "task.json").read_text())["platform"],
@@ -90,6 +94,23 @@ class PlatformImageTest(unittest.TestCase):
         self.assertEqual(
             json.loads((root / "recipe.json").read_text())["platform"],
             {"manifest_digest": "sha256:fixture", "image_digest": "sha256:image-id"},
+        )
+
+    def test_prepare_records_platform_digest(self):
+        platform = self.base / "platform"
+        platform.mkdir()
+        snapshot = SimpleNamespace(root=platform, digest="sha256:fixture")
+        args = cli.parser().parse_args([
+            "prepare", "--task", "crc32", "--run-id", "prepared", "--hw-lang", "verilog",
+        ])
+        with mock.patch.object(runs, "RUNS", self.base / "runs"), \
+             mock.patch.object(platform_snapshot, "ensure_snapshot", return_value=snapshot):
+            result = cli.dispatch(args)
+        root = self.base / "runs" / "prepared"
+        self.assertEqual(result["run_id"], "prepared")
+        self.assertEqual(
+            json.loads((root / "task.json").read_text())["platform"],
+            {"manifest_digest": "sha256:fixture"},
         )
 
     def test_image_build_stages_allowlisted_platform_and_client(self):
@@ -105,10 +126,16 @@ class PlatformImageTest(unittest.TestCase):
             seen["client"] = sorted(p.name for p in (context / "client").iterdir())
             seen["dockerfile"] = (context / "Dockerfile").is_file()
             seen["argv"] = argv
+            iidfile = Path(argv[argv.index("--iidfile") + 1])
+            iidfile.write_text("sha256:image-id\n")
             return SimpleNamespace(returncode=0)
 
         def fake_output(argv, **kwargs):
-            return "sha256:image-id\n" if "{{.Id}}" in argv else "sha256:fixture\n"
+            assert argv[-1] == "sha256:image-id"
+            return json.dumps({
+                "Id": "sha256:image-id",
+                "Config": {"Labels": {"cfubench.platform.manifest_digest": "sha256:fixture"}},
+            })
 
         with mock.patch.object(image_build.shutil, "which", return_value="/usr/bin/docker"), \
              mock.patch.object(image_build.subprocess, "run", side_effect=fake_run), \
@@ -117,8 +144,54 @@ class PlatformImageTest(unittest.TestCase):
         self.assertEqual(seen["platform"], "// SoC\n")
         self.assertEqual(seen["client"], ["bench", "entrypoint", "selftest"])
         self.assertTrue(seen["dockerfile"])
+        self.assertIn("--iidfile", seen["argv"])
         self.assertIn("PLATFORM_MANIFEST_DIGEST=sha256:fixture", seen["argv"])
         self.assertEqual(result["image_id"], "sha256:image-id")
+
+    def test_docker_image_digest_uses_one_inspect_and_keeps_docker_env(self):
+        image = {
+            "Id": "sha256:image-id",
+            "Config": {"Labels": {"cfubench.platform.manifest_digest": "sha256:fixture"}},
+        }
+        env = {"DOCKER_HOST": "unix:///tmp/docker.sock", "DOCKER_CONFIG": "/tmp/docker-config",
+               "FAKE_SECRET": "must-not-leak"}
+        with mock.patch.object(opencode.shutil, "which", return_value="/usr/bin/docker"), \
+             mock.patch.object(opencode.subprocess, "check_output",
+                               return_value=json.dumps(image)) as check, \
+             mock.patch.dict(os.environ, env, clear=True):
+            result = opencode.docker_image_digest("cfubench/solver:test",
+                                                  platform_digest="sha256:fixture")
+        self.assertEqual(result, "sha256:image-id")
+        self.assertEqual(check.call_count, 1)
+        passed_env = check.call_args.kwargs["env"]
+        self.assertEqual(passed_env["DOCKER_HOST"], env["DOCKER_HOST"])
+        self.assertEqual(passed_env["DOCKER_CONFIG"], env["DOCKER_CONFIG"])
+        self.assertNotIn("FAKE_SECRET", passed_env)
+
+    def test_docker_solve_cleans_container_in_finally_after_abnormal_exit(self):
+        root = self.base / "run"
+        (root / "work").mkdir(parents=True, exist_ok=True)
+        calls = []
+
+        def fake_run(argv, **kwargs):
+            calls.append((argv, kwargs))
+            if len(calls) == 1:
+                raise KeyboardInterrupt()
+            return SimpleNamespace(returncode=0)
+
+        with mock.patch.object(opencode, "docker_sandbox", return_value=["docker-run"]), \
+             mock.patch.object(opencode.shutil, "which", return_value="/usr/bin/docker"), \
+             mock.patch.object(opencode.subprocess, "run", side_effect=fake_run), \
+             mock.patch.dict(os.environ,
+                             {"DOCKER_HOST": "unix:///tmp/docker.sock", "FAKE_SECRET": "hidden"},
+                             clear=True):
+            with self.assertRaises(KeyboardInterrupt):
+                opencode.solve(root, "prompt", binary="opencode", model="local/fake",
+                               timeout=1, network=False, config=None, image="cfubench/solver:test")
+        self.assertEqual(calls[0][1]["env"]["DOCKER_HOST"], "unix:///tmp/docker.sock")
+        self.assertNotIn("FAKE_SECRET", calls[0][1]["env"])
+        self.assertEqual(calls[1][0][:3], ["/usr/bin/docker", "rm", "-f"])
+        self.assertEqual(calls[1][1]["env"]["DOCKER_HOST"], "unix:///tmp/docker.sock")
 
     def test_public_self_test_stub_replaces_only_masked_body(self):
         path = Path(__file__).resolve().parents[2] / "cfubench" / "client" / "selftest"
@@ -134,6 +207,17 @@ class PlatformImageTest(unittest.TestCase):
         self.assertIn("int verify_benchmark", replaced)
         self.assertEqual(module._public_source("int verify_benchmark(int r) { return r; }\n"),
                          ("int verify_benchmark(int r) { return r; }\n", False))
+        unrelated = "void helper(void) { /* verify_benchmark body hidden from agent */ }\n"
+        self.assertEqual(module._public_source(unrelated), (unrelated, False))
+        source = self.base / "support-source"
+        target = self.base / "support-target"
+        source.mkdir()
+        target.mkdir()
+        (source / "beebsc.h").write_text("new header\n")
+        (target / "beebsc.h").write_text("old header\n")
+        (target / "beebsc.h").chmod(0o444)
+        module._copy_tree_sources(source, target)
+        self.assertEqual((target / "beebsc.h").read_text(), "new header\n")
 
 
 if __name__ == "__main__":

@@ -5,7 +5,7 @@ set -eu
 # Ivy need lock files in their cache directories, so the image copies stay
 # read-only and only /home/agent is populated for this run.
 home="${HOME:-/home/agent}"
-mkdir -p "$home"
+mkdir -p "$home" /scratch/tmp
 for pair in "sbt:$home/.sbt" "coursier:$home/.cache/coursier" "ivy2:$home/.ivy2"; do
   src="/opt/toolchains/cache/${pair%%:*}"
   dst="${pair#*:}"

@@ -11,9 +11,12 @@ immutable solver image with the allowlisted platform, pinned toolchains and
 prewarmed caches, `run --image` uses the Docker sandbox, and
 `cfubench/client/selftest` provides the public offline CRC32 self-test across
 spinal, verilog and amaranth. P3 (clean Zone B grading worker from the same
-manifest) remains planned.
+manifest) remains planned. The P2 image currently uses the source-build
+SpinalHDL profile with prewarmed read-only dependency caches; prebuilding
+SpinalHDL artifacts for `SPINALHDL_FROM_SOURCE=0` remains a future cold-start
+optimization.
 
-## Current boundary
+## Original pilot boundary
 
 The pilot mounts only the task's public `/work` tree. A Spinal task therefore
 contains `AgentCfu.scala`, `AgentCfuFiber.scala` and the interface library
@@ -50,8 +53,9 @@ host directories.
 
 Build the platform snapshot by **inclusion (pure allowlist)** at a fixed
 repository revision, never by copying the checkout and deleting secrets. Record
-every included file, submodule revision, license and tool version in
-`platform.manifest.json`. Start with this allowlist:
+every included file hash, source commit, relevant submodule revision and the
+allowlist in `platform.manifest.json`. Pinned tool versions and the image digest
+belong to the OCI image configuration/labels. Start with this allowlist:
 
 - `build.sbt`, `.jvmopts`, and `project/` (`build.properties`, `plugins.sbt`,
   `version.conf`, `Version.scala`, `AgentCfuSourceFilter.scala`);
@@ -209,7 +213,7 @@ Official verification stays strictly aligned with
 ## Manifest, resource and leakage controls
 
 - **Manifest binding and practical verification:**
-  - Record `platform_manifest_digest` (and the immutable `image_digest` for OCI
+  - Record `platform.manifest_digest` (and the immutable `image_digest` for OCI
     runs) in `task.json`, `recipe.json` and every `bench_<uuid>.json` grade
     report.
   - At session start, verify the immutable OCI image digest plus the digest of
@@ -256,7 +260,7 @@ Official verification stays strictly aligned with
    - Run final `grade` in a fresh, unprivileged Zone B container built from the
      same `platform.manifest.json` / `image_digest`, mounting the private
      verifier (and optional Vivado) only inside grading.
-   - Bind `platform_manifest_digest` into task/grade records and verify that the
+   - Bind `platform.manifest_digest` into task/grade records and verify that the
      mounted platform does not alter reference scores, leak private markers, or
      enable cheating.
 

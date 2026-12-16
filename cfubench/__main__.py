@@ -56,6 +56,8 @@ def parser():
             cmd.add_argument('--sim-slots', type=int, help='concurrent simulator slots per checkout (1..16)')
             cmd.add_argument('--sim-wall-seconds', type=int, help='watchdog for the isolated JVM only')
             cmd.add_argument('--vivado-slots', type=int, help='concurrent Vivado runs per checkout (1..16)')
+            cmd.add_argument('--allow-platform-drift', action='store_true',
+                             help='local debugging only: grade despite a changed platform snapshot')
     return cli
 
 
@@ -175,7 +177,7 @@ def dispatch(args):
         platform_info = None
         image_id = None
         runtime_image = image
-        if args.command == 'run':
+        if args.command in ('prepare', 'run'):
             platform_obj = platform_snapshot.ensure_snapshot()
             platform_info = {'manifest_digest': platform_obj.digest}
             if image:
@@ -184,7 +186,8 @@ def dispatch(args):
                 runtime_image = image_id
         scratch = '/scratch' if image else '/tmp'
         self_test = (
-            f'Run `selftest --task {task.name} --hw-lang {task.hw_lang}` in the sandbox for a public '
+            f'Run `selftest --task {task.name} --hw-lang {task.hw_lang} '
+            f'--frequency-mhz {task.target_frequency_mhz:g}` in the sandbox for a public '
             'compile/simulation check (it uses a public verifier stub and is not official grading). '
             if image else None
         )
@@ -204,7 +207,8 @@ def dispatch(args):
         return {'run_id': run_id, 'status': 'sealed', 'candidate_digest': receipt['candidate_digest']}
     from . import grading
     with grade_environment(args):
-        report = grading.grade(root, execute=args.command == 'grade')
+        report = grading.grade(root, execute=args.command == 'grade',
+                               allow_platform_drift=getattr(args, 'allow_platform_drift', False))
     return {'run_id': run_id, 'result': str(root / (report['evaluation_id'] + '.json')),
             **{key: value for key, value in report.items() if key != 'gates'}}
 

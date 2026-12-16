@@ -157,6 +157,25 @@ class PilotTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             embench.Task('popcount-hamming', 'verilog', 'yosys')
 
+    def test_grade_rejects_platform_snapshot_drift(self):
+        root = self.base / 'drift'
+        root.mkdir()
+        task = embench.Task('crc32', 'verilog', 'yosys')
+        (root / 'task.json').write_text(json.dumps({
+            'platform': {'manifest_digest': 'sha256:old'},
+        }))
+        receipt = {'candidate_digest': 'sha256:candidate', 'task_digest': 'sha256:task'}
+        with mock.patch.object(grading.runs, 'replay', return_value=(task, receipt, {})), \
+             mock.patch.object(grading.platform_snapshot, 'ensure_snapshot',
+                               return_value=SimpleNamespace(digest='sha256:new')):
+            with self.assertRaisesRegex(ValueError, 'platform snapshot changed'):
+                grading.grade(root, execute=True)
+        with mock.patch.object(grading.runs, 'replay', return_value=(task, receipt, {})), \
+             mock.patch.object(grading, '_check_state',
+                               side_effect=grading.InvalidSubmission('stop')):
+            report = grading.grade(root, execute=True, allow_platform_drift=True)
+        self.assertEqual(report['status'], 'invalid')
+
     def test_control_broker_check_then_submit_freezes_answer(self):
         root = self.prepare()
         with broker.ControlBroker(root) as control:

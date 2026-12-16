@@ -10,7 +10,7 @@ from agents.cfu_design_agent.stages import profile
 from agents.cfu_design_agent.stages.implement import intrinsics
 from agents.cfu_design_agent.stages.verify import cost, soc, software
 
-from . import runs
+from . import platform_snapshot, runs
 from .embench import ROOT
 
 
@@ -153,10 +153,18 @@ def check_sources(task, evaluation, sources):
     return report
 
 
-def grade(root, *, execute=False):
+def grade(root, *, execute=False, allow_platform_drift=False):
     task, receipt, sources = runs.replay(root)
     evaluation = 'bench_' + uuid4().hex
     task_record = json.loads((root / 'task.json').read_text())
+    recorded_platform = (task_record.get('platform') or {}).get('manifest_digest')
+    if execute and recorded_platform and not allow_platform_drift:
+        current_platform = platform_snapshot.ensure_snapshot().digest
+        if current_platform != recorded_platform:
+            raise ValueError(
+                'platform snapshot changed since task preparation '
+                f'({recorded_platform} -> {current_platform}); use --allow-platform-drift for local debugging'
+            )
     report = {'evaluation_id': evaluation, 'candidate_digest': receipt['candidate_digest'],
               'task_digest': receipt['task_digest'], 'cost_backend': task.cost_backend,
               'hw_lang': task.hw_lang, 'task': task.name, 'trust': 'local-development'}

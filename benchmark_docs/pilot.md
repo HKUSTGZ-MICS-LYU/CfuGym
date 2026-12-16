@@ -55,7 +55,7 @@ from the current checkout and mounts it read-only at `/platform/repo`. The
 snapshot contains the public CPU/SoC sources, `build.sbt`, `.jvmopts`, `project/`,
 required `sw/MiCo-Lib`/`sw/embench` inputs, Embench support headers, `ext/rvls`
 bindings and `ext/SpinalHDL` sources; the `platform.manifest.json` records every
-file hash, source commit and submodule revision. The manifest digest is written
+file hash, source commit and relevant submodule revision. The manifest digest is written
 to `task.json` and `recipe.json`.
 
 The snapshot builder rejects symlinks and never includes `.git`, build outputs,
@@ -121,6 +121,15 @@ is replaced with `return 1`, so its verdict is **never** official. The image
 contains no Vivado, no hidden verifier and no private driver. P2 verification
 covers CRC32 in all three hardware languages; other tasks with task-specific
 patches or private drivers may still need public harness work.
+
+The P2 image uses GCC 13.2 with picolibc (`--specs=picolibc.specs`), while the
+current `grade --trusted-local` path still uses the host toolchain/newlib until
+P3 runs grading inside the same image. Do not compare P2 self-test cycle counts
+or verifier behavior directly with host `grade` results, especially for
+workloads using `printf`, floating point or math-library functions. The image
+uses the source-build SpinalHDL profile with prewarmed dependency caches;
+precompiled SpinalHDL artifacts and `simWorkspace` reuse remain future
+cold-start optimizations.
 
 ### Original-style API-key config (host proxy)
 
@@ -200,7 +209,7 @@ python3 -m cfubench run --agent opencode --model gateway/coding-model \
 
 Optional `--prompt-file FILE` appends your own UTF-8 instructions to the task. `--timeout` is the solve wall-clock budget in seconds. Omit `--run-id` for a fresh generated ID. A nonzero exit, JSON error event or timeout prevents automatic exit-based sealing; an earlier explicit `bench submit` remains recorded and can still be graded. A normal exit seals the files but awards no score.
 
-The [adapter](../cfubench/opencode.py) runs a private OpenCode instance with an empty home and a restricted environment. Only the public work tree is mounted from the run; the repository, grader, credentials and prior runs are not mounted. The client sees system binaries, its own executable, its generated or supplied configuration, and the mounted `bench` control client/socket. `--auto` applies inside this sandbox. Bubblewrap is mandatory; there is no host fallback. Network access is off by default. `--allow-network` shares the **entire host network**, including localhost, not just the gateway; this is required for the host proxy too. Use a dedicated worker with external egress controls. There are no per-run CPU, disk or memory quotas in this pilot. Do not use it for hostile multi-tenant jobs.
+The [adapter](../cfubench/opencode.py) runs a private OpenCode instance with an empty home and a restricted environment. Only the public work tree is mounted from the run; the repository, grader, credentials and prior runs are not mounted. The client sees system binaries, its own executable, its generated or supplied configuration, and the mounted `bench` control client/socket. `--auto` applies inside this sandbox. Bubblewrap is mandatory for the default P1 path; there is no host fallback. Network access is off by default. `--allow-network` shares the **entire host network**, including localhost, not just the gateway; this is required for the host proxy too. Use a dedicated worker with external egress controls. The default Bubblewrap path has no per-run CPU, disk or memory quotas; the P2 `--image` path adds read-only rootfs, capability dropping and PID/memory/CPU limits. Do not use either path for hostile multi-tenant jobs without an outer supervisor.
 
 ### Explicit `bench check` and `bench submit`
 
@@ -247,6 +256,13 @@ python3 -m cfubench grade crc-oc --trusted-local
 Each call rebuilds a private workspace from the [receipt](../cfubench/runs.py), not the live solver tree. `admitted` means the declared paths, source changes and applicable integrity and usage checks passed. It does not guarantee semantic correctness. Spinal fixed-result lint is not available for Verilog or Amaranth. Without a frozen ISA declaration the three-way encoding proof is not claimed. Candidate compilation and Python/Scala generators execute **outside** Bubblewrap during trusted local grading.
 
 The [grader](../cfubench/grading.py) runs an uninstrumented reference build and simulation, SoC generation, candidate build and simulation, then cost. Embench uses `cold_single_invocation_v2`. Both correctness and a speedup of at least 1.05× are required. A correct but slow design can still receive diagnostic cost results; it cannot pass. Invalid or incorrect designs do not proceed to cost.
+
+`prepare` and `run` record the allowlisted platform manifest digest in
+`task.json` and `recipe.json`. Before `grade --trusted-local` executes candidate
+code, it compares that recorded digest with the current platform snapshot and
+refuses on mismatch. `--allow-platform-drift` exists only for local debugging
+and does not validate an OCI image or move grading into the P2 image; that is
+P3 work.
 
 - **Yosys:** standalone `AgentCfu` generic mapped cells, default `--max-yosys-cells 100000`.
 - **Vivado:** mandatory standalone Yosys precheck, then the frozen SoC RTL and ROM files for Vivado PPA. Defaults: `--fpga-part xcau25p-ffvb676-2-e`, `--target-frequency-mhz 100`, `--vivado-threads 4`, `--eda-timeout 3600`. See [Vivado evidence](../docs/cfu_agent_vivado_ppa.md). Set options at `prepare` or `run`, not during replay.

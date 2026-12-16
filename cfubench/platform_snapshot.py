@@ -17,6 +17,8 @@ import shutil
 
 ROOT = Path(__file__).resolve().parents[1]
 CACHE_ROOT = ROOT / 'agents/generated/platform'
+MANIFEST_NAME = 'platform.manifest.json'
+LEGACY_MANIFEST_NAME = 'manifest.json'
 
 FILES = (
     'build.sbt',
@@ -76,6 +78,36 @@ def _git_metadata(root):
     return {'commit': commit, 'gitlinks': gitlinks}
 
 
+def _relevant_gitlinks(gitlinks, files, dirs):
+    allowed = (*files, *dirs)
+
+    def relevant(path):
+        return any(path == item or path.startswith(item + '/') or item.startswith(path + '/')
+                   for item in allowed)
+
+    return {path: revision for path, revision in gitlinks.items() if relevant(path)}
+
+
+def _check_path_components(root, rel, label):
+    """Reject relative escapes and symlinks in every component of an allowlisted path."""
+    candidate = Path(rel)
+    if candidate.is_absolute():
+        raise ValueError(f'platform snapshot rejects absolute path: {label}/{rel}')
+    current = root
+    for part in candidate.parts:
+        if part in ('', '.'):
+            continue
+        if part == '..':
+            raise ValueError(f'platform snapshot rejects path traversal: {label}/{rel}')
+        current = current / part
+        try:
+            info = os.lstat(current)
+        except OSError as exc:
+            raise ValueError(f'required platform path is missing: {rel}') from exc
+        if stat.S_ISLNK(info.st_mode):
+            raise ValueError(f'platform snapshot rejects symlink: {label}/{rel}')
+
+
 def _walk(root, rel, label, files):
     path = root / rel
     try:
@@ -108,16 +140,14 @@ def _walk(root, rel, label, files):
 def _collect(root, files, dirs):
     entries = {}
     for rel in files:
+        _check_path_components(root, rel, 'file')
         path = root / rel
-        if not path.exists():
-            raise ValueError(f'required platform file is missing: {rel}')
-        _walk(root, rel, 'file', [])
-        # _walk requires directory-like traversal only; regular files are handled below.
         info = os.lstat(path)
         if stat.S_ISLNK(info.st_mode) or not stat.S_ISREG(info.st_mode):
             raise ValueError(f'platform file is not a regular file: {rel}')
         entries[rel] = path
     for rel in dirs:
+        _check_path_components(root, rel, 'dir')
         found = []
         _walk(root, rel, 'dir', found)
         for item, path in found:
@@ -134,13 +164,47 @@ def _manifest(root, files, dirs):
     payload = {
         'schema': 'platform/1',
         'source_commit': git['commit'],
-        'gitlinks': git['gitlinks'],
+        'gitlinks': _relevant_gitlinks(git['gitlinks'], files, dirs),
         'files': entries,
         'allowlist': {'files': list(files), 'dirs': list(dirs)},
         'excluded_parts': sorted(SKIP_PARTS),
     }
     digest = 'sha256:' + hashlib.sha256(_canonical(_digest_payload(payload))).hexdigest()
     return payload, digest
+
+
+def _chmod_tree(path, *, writable):
+    """Adjust write bits for a snapshot tree while preserving its other modes."""
+    path = Path(path)
+    if not path.exists():
+        return
+    items = [path]
+    for base, dirs, files in os.walk(path):
+        items.extend(Path(base) / name for name in dirs)
+        items.extend(Path(base) / name for name in files)
+    for item in items:
+        mode = stat.S_IMODE(os.lstat(item).st_mode)
+        if writable:
+            mode |= stat.S_IWUSR
+        else:
+            mode &= ~(stat.S_IWUSR | stat.S_IWGRP | stat.S_IWOTH)
+        os.chmod(item, mode)
+
+
+def _remove_tree(path):
+    path = Path(path)
+    if not path.exists():
+        return
+    _chmod_tree(path, writable=True)
+    shutil.rmtree(path, ignore_errors=True)
+
+
+def _manifest_path(target):
+    for name in (MANIFEST_NAME, LEGACY_MANIFEST_NAME):
+        path = target / name
+        if path.is_file():
+            return path
+    return target / MANIFEST_NAME
 
 
 @dataclass(frozen=True)
@@ -152,7 +216,7 @@ class PlatformSnapshot:
 
 
 def _load(target, expected_digest):
-    manifest_path = target / 'manifest.json'
+    manifest_path = _manifest_path(target)
     repo = target / 'repo'
     if not manifest_path.is_file() or not repo.is_dir():
         raise ValueError(f'incomplete platform snapshot: {target}')
@@ -166,6 +230,20 @@ def _load(target, expected_digest):
         raise ValueError('platform manifest digest mismatch')
     if target.name != digest.split(':', 1)[1]:
         raise ValueError('platform snapshot directory name does not match its digest')
+    for item in data.get('files', []):
+        rel = item.get('path')
+        if not isinstance(rel, str) or Path(rel).is_absolute() or '..' in Path(rel).parts:
+            raise ValueError('platform manifest contains an invalid file path')
+        path = repo / rel
+        try:
+            info = os.lstat(path)
+        except OSError as exc:
+            raise ValueError(f'platform snapshot file is missing: {rel}') from exc
+        if not stat.S_ISREG(info.st_mode):
+            raise ValueError(f'platform snapshot file is not regular: {rel}')
+        content_digest, size = _sha256(path)
+        if size != item.get('size') or content_digest != item.get('sha256'):
+            raise ValueError(f'platform snapshot content mismatch: {rel}')
     return PlatformSnapshot(digest=digest, root=repo, manifest_path=manifest_path, manifest=data)
 
 
@@ -176,7 +254,14 @@ def ensure_snapshot(repo=None, cache=None, *, files=FILES, dirs=DIRS):
     snapshot is never mounted. Existing snapshots are validated by manifest
     digest before reuse.
     """
-    root = Path(repo or ROOT).resolve()
+    raw_root = Path(repo) if repo is not None else ROOT
+    try:
+        raw_info = os.lstat(raw_root)
+    except OSError as exc:
+        raise ValueError(f'platform source root is missing: {raw_root}') from exc
+    if stat.S_ISLNK(raw_info.st_mode):
+        raise ValueError('platform source root must not be a symlink')
+    root = raw_root.resolve()
     if not root.is_dir():
         raise ValueError(f'platform source root is missing: {root}')
     payload, digest = _manifest(root, files, dirs)
@@ -198,16 +283,17 @@ def ensure_snapshot(repo=None, cache=None, *, files=FILES, dirs=DIRS):
             if copied_digest != expected[rel]:
                 raise ValueError(f'platform source changed while snapshotting: {rel}')
         manifest = {**payload, 'manifest_digest': digest}
-        (temp / 'manifest.json').write_text(
+        (temp / MANIFEST_NAME).write_text(
             json.dumps(manifest, ensure_ascii=False, indent=2) + '\n', encoding='utf-8'
         )
+        _chmod_tree(temp, writable=False)
         try:
             os.rename(temp, target)
         except OSError:
             if not target.exists():
                 raise
-            shutil.rmtree(temp, ignore_errors=True)
+            _remove_tree(temp)
         return _load(target, digest)
     finally:
         if temp.exists():
-            shutil.rmtree(temp, ignore_errors=True)
+            _remove_tree(temp)

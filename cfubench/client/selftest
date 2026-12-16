@@ -13,6 +13,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import time
@@ -24,7 +25,8 @@ SCRATCH = Path(os.environ.get("CFUBENCH_SCRATCH", "/scratch"))
 REPO = SCRATCH / "repo"
 RUN_REL = "agents/generated/selftest"
 LOGS = SCRATCH / "logs"
-MARKER_FRAGMENT = "body hidden from agent"
+VERIFIER_MARKER = "/* verify_benchmark body hidden from agent */"
+VERIFY_SIGNATURE = re.compile(r"\bverify_benchmark\s*\([^;{}]*\)\s*\{\s*$")
 MAIN = r'''#include <stdio.h>
 #include "support.h"
 #ifndef EMBENCH_NAME
@@ -103,12 +105,23 @@ def _run(label, argv, timeout, *, cwd=None):
 
 
 def _copy_platform():
+    def writable_tree(path):
+        items = [path]
+        for base, dirs, files in os.walk(path):
+            items.extend(Path(base) / name for name in dirs)
+            items.extend(Path(base) / name for name in files)
+        for item in items:
+            mode = stat.S_IMODE(os.lstat(item).st_mode)
+            os.chmod(item, mode | stat.S_IWUSR)
+
     if (REPO / "build.sbt").is_file():
+        writable_tree(REPO)
         return
     if REPO.exists():
         shutil.rmtree(REPO)
     _log("staging /platform/repo into /scratch/repo")
     shutil.copytree(PLATFORM, REPO, symlinks=True)
+    writable_tree(REPO)
 
 
 def _copy_tree_sources(source, target):
@@ -116,26 +129,35 @@ def _copy_tree_sources(source, target):
         raise ValueError(f"missing workspace directory: {source}")
     for path in sorted(source.iterdir()):
         if path.is_file():
-            shutil.copy2(path, target / path.name)
+            destination = target / path.name
+            if destination.exists():
+                mode = stat.S_IMODE(os.lstat(destination).st_mode)
+                os.chmod(destination, mode | stat.S_IWUSR)
+            shutil.copy2(path, destination)
 
 
 def _public_source(text):
     """Replace a masked verifier body with an explicit public stub."""
     found = False
+    position = 0
     while True:
-        index = text.find(MARKER_FRAGMENT)
+        index = text.find(VERIFIER_MARKER, position)
         if index < 0:
             break
-        start = text.rfind("{", 0, index)
+        prefix = text[:index]
+        signature = VERIFY_SIGNATURE.search(prefix)
         end = text.find("}", index)
-        if start < 0 or end < 0:
-            break
+        if signature is None or end < 0:
+            position = index + len(VERIFIER_MARKER)
+            continue
+        start = prefix.rfind("{", signature.start())
         replacement = (
             "\n  /* Public self-test stub. Official grading uses the hidden verifier. */\n"
             "  return 1;\n"
         )
         text = text[:start + 1] + replacement + text[end:]
         found = True
+        position = start + 1 + len(replacement)
     return text, found
 
 
@@ -172,6 +194,8 @@ def _stage(task, language):
     _copy_tree_sources(WORK / "include", cfg / "include")
     for name in ("beebsc.c", "beebsc.h", "support.h"):
         shutil.copy2(PLATFORM / "benchmarks/embench-iot/support" / name, cfg / "support" / name)
+    if (WORK / "support").is_dir():
+        _copy_tree_sources(WORK / "support", cfg / "support")
     for name in ("boardsupport.c", "boardsupport.h", "embench_obs.h"):
         shutil.copy2(PLATFORM / "sw/embench" / name, cfg / "board" / name)
     (cfg / "embench_main.c").write_text(MAIN, encoding="utf-8")

@@ -15,6 +15,7 @@ class PlatformSnapshotTest(unittest.TestCase):
         self.base = Path(temp.name).resolve()
         self.repo = self.base / "repo"
         self.cache = self.base / "cache"
+        self.addCleanup(snapshot._chmod_tree, self.cache, writable=True)
         (self.repo / "src/main/scala/cpu").mkdir(parents=True)
         (self.repo / "src/main/scala/cpu/MiCoSoc.scala").write_text("// SoC\n")
         (self.repo / "src/main/scala/AgentCfu.scala").write_text("// scaffold\n")
@@ -52,6 +53,7 @@ class PlatformSnapshotTest(unittest.TestCase):
         self.assertEqual(snap.manifest["manifest_digest"], snap.digest)
         self.assertEqual(snap.root.name, "repo")
         self.assertTrue(snap.manifest_path.is_file())
+        self.assertEqual(snap.manifest_path.name, "platform.manifest.json")
 
     def test_reuses_content_addressed_snapshot_and_detects_manifest_tamper(self):
         first = self.build()
@@ -59,11 +61,19 @@ class PlatformSnapshotTest(unittest.TestCase):
         self.assertEqual(first.digest, second.digest)
         self.assertEqual(first.root, second.root)
         self.assertEqual(len(list(self.cache.iterdir())), 1)
+        snapshot._chmod_tree(first.root.parent, writable=True)
         first.manifest_path.write_text(
             json.dumps({**first.manifest, "allowlist": {"files": ["tampered"], "dirs": []}}),
             encoding="utf-8",
         )
         with self.assertRaisesRegex(ValueError, "digest mismatch"):
+            self.build()
+
+    def test_detects_cached_file_tamper_without_trusting_manifest(self):
+        first = self.build()
+        snapshot._chmod_tree(first.root.parent, writable=True)
+        (first.root / "build.sbt").write_text("// tampered\n")
+        with self.assertRaisesRegex(ValueError, "content mismatch"):
             self.build()
 
     def test_rejects_symlinks_inside_allowlisted_tree(self):
@@ -72,6 +82,14 @@ class PlatformSnapshotTest(unittest.TestCase):
         (self.repo / "src/main/scala/link.scala").symlink_to(outside)
         with self.assertRaisesRegex(ValueError, "symlink"):
             self.build()
+
+    def test_rejects_symlink_in_an_ancestor_directory(self):
+        outside = self.base / "outside"
+        outside.mkdir()
+        (outside / "MiCoSoc.scala").write_text("// outside\n")
+        (self.repo / "linked").symlink_to(outside, target_is_directory=True)
+        with self.assertRaisesRegex(ValueError, "symlink"):
+            self.build(files=(), dirs=("linked",))
 
     def test_rejects_missing_required_path(self):
         with self.assertRaisesRegex(ValueError, "missing"):
@@ -83,3 +101,10 @@ class PlatformSnapshotTest(unittest.TestCase):
         self.assertEqual(paths, sorted(paths))
         for item in snap.manifest["files"]:
             self.assertEqual(item["sha256"], snapshot._sha256(snap.root / item["path"])[0])
+
+    def test_irrelevant_submodule_gitlinks_are_ignored(self):
+        links = {"ext/PolyBenchC": "a" * 40, "sw": "b" * 40, "sw/MiCo-Lib": "c" * 40}
+        self.assertEqual(
+            snapshot._relevant_gitlinks(links, ("build.sbt",), ("sw/MiCo-Lib",)),
+            {"sw": "b" * 40, "sw/MiCo-Lib": "c" * 40},
+        )

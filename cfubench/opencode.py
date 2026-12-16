@@ -11,6 +11,28 @@ from uuid import uuid4
 from . import runs
 
 
+DOCKER_ENV_KEYS = (
+    'PATH', 'HOME', 'DOCKER_HOST', 'DOCKER_CONTEXT', 'DOCKER_CONFIG',
+    'DOCKER_TLS_VERIFY', 'DOCKER_CERT_PATH', 'XDG_RUNTIME_DIR',
+)
+
+
+def _docker_env():
+    """Keep client settings needed by Docker while never passing secrets to the container."""
+    env = {key: os.environ[key] for key in DOCKER_ENV_KEYS if key in os.environ}
+    env.setdefault('LANG', 'C.UTF-8')
+    return env
+
+
+def _docker_remove(container_name):
+    docker = shutil.which('docker')
+    if not docker:
+        return
+    subprocess.run([docker, 'rm', '-f', container_name],
+                   stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                   stderr=subprocess.DEVNULL, timeout=30, env=_docker_env())
+
+
 def sandbox(work, binary, *, network=False, config=None, control_socket=None,
             client_path=None, platform_repo=None):
     executable = shutil.which(binary)
@@ -59,17 +81,20 @@ def docker_image_digest(image, *, platform_digest=None):
     if not docker:
         raise ValueError('Docker CLI is required for --image')
     try:
-        identity = subprocess.check_output(
-            [docker, 'image', 'inspect', '--format', '{{.Id}}', image],
-            text=True, env={'LANG': 'C.UTF-8'},
-        ).strip()
-        label = subprocess.check_output(
-            [docker, 'image', 'inspect', '--format',
-             '{{index .Config.Labels "cfubench.platform.manifest_digest"}}', image],
-            text=True, env={'LANG': 'C.UTF-8'},
-        ).strip()
-    except subprocess.CalledProcessError as exc:
+        output = subprocess.check_output(
+            [docker, 'image', 'inspect', '--format', '{{json .}}', image],
+            text=True, env=_docker_env(),
+        )
+        data = json.loads(output)
+    except (subprocess.CalledProcessError, ValueError) as exc:
         raise ValueError(f'solver image not found or unreadable: {image}') from exc
+    if not isinstance(data, dict):
+        raise ValueError(f'solver image not found or unreadable: {image}')
+    identity = data.get('Id')
+    labels = (data.get('Config') or {}).get('Labels') or {}
+    label = labels.get('cfubench.platform.manifest_digest')
+    if not isinstance(identity, str) or not identity:
+        raise ValueError(f'solver image has no image ID: {image}')
     if platform_digest is not None and label != platform_digest:
         raise ValueError('solver image platform digest does not match this task snapshot')
     return identity
@@ -139,23 +164,21 @@ def solve(root, instruction, *, binary, model, timeout, network, config,
     start = time.monotonic()
     status = 'agent_error'
     code = None
+    docker_cli = bool(image)
     # Never inherit credentials, developer configuration, or the host's OpenCode server.
     with (root / 'events.jsonl').open('xb') as output, (root / 'stderr.log').open('xb') as err:
         try:
             proc = subprocess.run(argv, stdin=subprocess.DEVNULL, stdout=output, stderr=err,
-                                  timeout=timeout, env={'LANG': 'C.UTF-8'})
+                                  timeout=timeout,
+                                  env=_docker_env() if docker_cli else {'LANG': 'C.UTF-8'})
             code = proc.returncode
             if code == 0:
                 status = 'completed'
         except subprocess.TimeoutExpired:
             status = 'timeout'
-            if container_name:
-                docker = shutil.which('docker')
-                if docker:
-                    subprocess.run([docker, 'rm', '-f', container_name],
-                                   stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                                   stderr=subprocess.DEVNULL, timeout=30,
-                                   env={'LANG': 'C.UTF-8'})
+        finally:
+            if container_name and code is None:
+                _docker_remove(container_name)
     # Some clients emit provider errors in JSON while exiting successfully.
     if status == 'completed':
         with (root / 'events.jsonl').open('rb') as log:
