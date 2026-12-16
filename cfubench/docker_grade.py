@@ -467,7 +467,7 @@ def judge(task, job, out_dir, observations=None, *, host_run_dir=None, vivado_ru
             cost_gate = yosys_gate
     else:
         cost_gate = _judge_yosys(task, job, out_dir, steps)
-    if task.cost_backend == "vivado":
+    if task.cost_backend == "vivado" and cost_gate is not yosys_gate:
         cost_gate["yosys_precheck"] = yosys_gate
     if cost_gate.get("infra_error"):
         return {"status": "infra_error", "stage": "cost",

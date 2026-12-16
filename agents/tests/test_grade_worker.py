@@ -278,6 +278,19 @@ class JudgeTest(unittest.TestCase):
         self.assertEqual((result["status"], result["reason"]),
                          ("infra_error", "vivado_slot_wait"))
 
+    def test_judge_vivado_with_failed_yosys_precheck_is_serializable(self):
+        observations = self.observations(yosys_step="failed")
+        task = embench.Task("crc32", "verilog", "vivado")
+        with mock.patch.object(docker_grade, "_judge_vivado") as vivado_judge:
+            result = docker_grade.judge(
+                task, self.job, self.out, observations=observations,
+                host_run_dir=self.base / "vivado",
+            )
+        vivado_judge.assert_not_called()
+        self.assertEqual((result["status"], result["reason"]),
+                         ("failed", "yosys_failed"))
+        json.dumps(result)
+
 
 class GradeCommandTest(unittest.TestCase):
     def setUp(self):
