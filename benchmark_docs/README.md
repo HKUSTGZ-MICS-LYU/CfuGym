@@ -12,6 +12,7 @@
 | How do we integrate a new agent? | [04 · Agents and prompts](04-agents.md) — CLI, SDK, Harbor, finalization and fair comparisons |
 | How do we preserve hardware evidence? | [05 · CFU track](05-cfu.md) — legacy replay versus a new hidden-input task |
 | What changes first? | [06 · Migration](06-migration.md) — cleanup decisions, implementation order and release criteria |
+| How do we expose the real CPU/SoC and SpinalHDL sources safely? | [07 · Platform mounts](07-platform-mounts.md) — sanitized platform snapshots, toolchains, self-test versus official grading |
 
 ## Submission lifecycle
 
