@@ -1,34 +1,34 @@
-# CfuGym-Bench 改造计划
+# CfuGym-Bench design
 
-**建议先交付一个不用 Agent 也能复评的判题器，再接入各种 Agent。** 给它同一个任务版本和同一份提交，无论作者是人、脚本、Codex、Claude Code，还是现有 LangGraph Agent，都应得到相同判定。保留 CFU 软硬件协同优化作为第一条有研究价值的赛道，另用一个不依赖硬件的修复题检验通用性。
+**Build a grader that works without an agent first.** A human, a script, a coding CLI and the reference solver should get the same verdict for the same task revision and submitted bytes. Keep CFU co-design as the first specialist track. Use an ordinary software repair task to catch hardware assumptions in the core.
 
-状态：设计提案，基于 `agent_v2` 的 `9e7ed47b`。已开始 P0 清理：[检查模块](../agents/README.md)可独立导入，[旧求解器](../agents/LEGACY.md)按需加载。下文的 `cfubench`、通用沙盒及复评接口是**拟建**的，不是当前可用命令。
+**Status:** proposed architecture based on `agent_v2` at `9e7ed47b`. [Standalone checks](../agents/README.md) and [opt-in solver imports](../agents/LEGACY.md) exist. The `cfubench` CLI, managed sandbox and independent replay service below are proposed interfaces.
 
-## 先读哪一份
-
-| 你在决定什么 | 设计与交付物 |
+| Decision | Document |
 | --- | --- |
-| 借鉴哪些项目，哪些不自己造 | [01 · 对标与架构取舍](01-architecture.md)：SWE-bench、HWE-Bench、Harbor 的分工；当前代码归属 |
-| 怎么出一道题，提交什么 | [02 · 任务和提交协议](02-contracts.md)：公开/私有包、可复核的 Python 修复题、补丁与文件统一、结果格式 |
-| 给 Agent 一个 shell 后还能信什么 | [03 · 沙盒与防作弊](03-sandbox.md)：可信边界、冻结、独立复评、故障分类、负例测试 |
-| 怎么接 CLI、SDK 或原有 Agent | [04 · Agent 和 Prompt](04-agents.md)：最小输入、退出即交卷、显式提交、实验分组 |
-| 怎么保住 CFU 数据的可信度 | [05 · CFU 赛道](05-cfu.md)：从 `popcount-hamming` 迁移，区分旧协议回放与新隐藏集 |
-| 先改什么、何时敢删 | [06 · 实施与清理](06-migration.md)：按 PR 切分、清理证据、回滚点、验收矩阵 |
+| What should we build or reuse? | [01 · Architecture](01-architecture.md) — SWE-bench, HWE-Bench, Harbor and existing code boundaries |
+| What is a task or a submission? | [02 · Contracts](02-contracts.md) — a worked repair task, patch, receipt and reporting rules |
+| How do we grade an agent with a shell? | [03 · Sandbox](03-sandbox.md) — isolation, immutable submissions, fault handling and negative tests |
+| How do we integrate a new agent? | [04 · Agents and prompts](04-agents.md) — CLI, SDK, Harbor, finalization and fair comparisons |
+| How do we preserve hardware evidence? | [05 · CFU track](05-cfu.md) — legacy replay versus a new hidden-input task |
+| What changes first? | [06 · Migration](06-migration.md) — cleanup decisions, implementation order and release criteria |
 
-## 评测者看到的最短流程
+## Submission lifecycle
 
 ```text
-                  公开题面 + 干净工程 + 预算
-                            ↓
-              任意 Agent 自由工作、跑公开测试
-                            ↓
-离线补丁 ──→  受控收卷：校验范围 → 冻结实际文件 → 回执
-                            ↓
-              新环境重建并运行，独立裁判对照预期
-                            ↓
-                 逐题结果 + 证据索引 → 汇总
+Public task + clean workspace + budget
+                 ↓
+      Agent works and tests freely
+                 ↓
+Offline patch → Validate scope → Freeze bytes → Issue receipt
+                                                   ↓
+                             Rebuild in a fresh worker
+                                                   ↓
+                           Compare observations outside it
+                                                   ↓
+                             Result + evidence → Report
 ```
 
-**首个合并目标**：只做 [02 的样题](02-contracts.md)，让一条离线提交成功、一条回归失败、一条越权被拒。下一步用固定脚本在沙盒直接编辑，证明在线和离线得到相同候选摘要。之后才接真实 CLI 和 CFU 工具链。小题用于验收基础设施，不用于宣布模型能力或发榜。
+First milestone: accept the [worked patch](02-contracts.md), fail a regression and reject an unauthorized edit. Then prove that direct workspace edits produce the same candidate digest. Add real CLIs and hardware tools only after that. The tiny task tests infrastructure; it is not evidence of model capability.
 
-**不做的事**：不把 `CfuDesignState` 改名当通用 API；不要求模型输出 ISA、思维过程、JSON 或固定阶段；不把工具调用数当成绩；不把原仓库整棵挂给 Agent；不先大搬 Scala、子模块或实验历史。自由的是解题过程，固定的是题目、资源、可交付内容与判分。
+Keep the problem, resources, deliverables and scoring rules fixed. Leave the solving process open. Do not require `CfuDesignState`, a particular reasoning trace, ISA design steps, JSON answers or a minimum tool count. Never expose the whole development checkout to an untrusted agent.

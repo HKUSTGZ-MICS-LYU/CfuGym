@@ -1,52 +1,49 @@
-# 06 · 实施顺序、清理清单和停止条件
+# 06 · Migration, cleanup and release gates
 
-[总览](README.md) · [架构依据](01-architecture.md) · [复评反例](03-sandbox.md)
+[Overview](README.md) · [Architecture](01-architecture.md) · [Negative tests](03-sandbox.md#negative-tests-required-before-release)
 
-## 1. 按可合并的 PR 推进
+## Implementation order
 
-先保留现有分支可用性，新旧命令并存。下表是实施计划，不是开发完成声明。建议两条线：平台维护者负责 P1–P3，硬件维护者在 P1 锁定格式后并行准备 P4 对照。P5 必须等 P2、P4 都通过。
+Keep the legacy CLI operational while the new one is built. P0 has started; **P1–P6 are proposals**, not delivered software. The platform team can work on P1–P3 while hardware maintainers prepare P4 controls after the format is locked. P5 requires both P2 and P4.
 
-| 批次 | 改动范围与产出 | 合并条件 / 失败时怎么退 |
+| Phase | Deliverables | Acceptance and fallback |
 | --- | --- | --- |
-| P0 · 边界与盘点 | 登记当前主仓和子模块 SHA、入口、许可证、可重建工具链；清掉生成缓存、归并重复说明。建立受保护资产清单。 | 不触及 RTL、基准、离线结果或用户配置；清理和行为变更分开评审。 |
-| P1 · 文件协议 | 新建独立 Python 包和 CLI，先有 `validate/import/report`；任务/回执/结果 schema、内容库、样本计划、[微型向量](02-contracts.md)。 | 不安装 LLM、LangGraph、sbt 也能校验；重复、空行、缺交、越权、错误摘要都有确定结果。只做导入，不在宿主执行候选。 |
-| P2 · 第一条评分闭环 | 实现隔离 worker、`grade/replay`、外部 int 比较器、资源计量、销毁和签名。 | 正例通过、错解失败、伪造日志无效；同一回执两次冷重放判定相同。失败则停止对外收卷，不回退裸机执行。 |
-| P3 · 可换 Agent | `run`、`exec`、公开 `check`、默认退出收卷、显式 `submit`；试接 Harbor，固定两种 CLI 配方。 | 无模型脚本与离线补丁同摘要；两个独立 CLI 不改判题器。未满足网络/冻结要求的适配器降为外部组。 |
-| P4 · CFU 回放 | 单独锁硬件镜像；做一个原版工作负载、已知候选和负例。先将准备、构建、仿真、成本包装在赛道内，隔离旧状态映射。 | 同输入逐项比对正确性、失败原因、原始 cycles、下限判定及成本口径；任何差异先解释再迁移。无可复现旧正例时先建人工基线，不杜撰旧记录。 |
-| P5 · 隐藏集 | [新 ABI](05-cfu.md)、数据生成器、外部观测、独立对照、硬件有效执行检查，补齐第二个非玩具任务。 | 固定答案、只适配公开输入、改计时、假输出、无实际工作、错用 RTL 全部不获通过；无正例则不发榜。 |
-| P6 · 切换默认入口 | 发布版本锁、快速开始、Agent/出题指南、兼容矩阵。默认安装只含核心；重工具链、Harbor、旧 Agent 都是可选项。 | 在无硬件子模块的干净环境完成通用题；硬件镜像独立验证。任一旧用户流程未迁移则保留兼容入口，不重写历史成绩。 |
+| P0 · Inventory | Record repository and submodule revisions, dependencies, licensing, entry points and protected assets. Separate current documentation from old experiments. | Preserve hardware, measurement rules, user configuration, original results and reproducibility. See the inventory below. |
+| P1 · Contracts | Independent Python package, `validate/import/report`, versioned schemas, content store, sample plans and [test vectors](02-contracts.md). | No LLM, LangGraph or sbt required. Handle duplicates, blank rows, missing submissions, scope violations and bad digests deterministically. Never execute imported code on the host. |
+| P2 · First verdict | Isolated worker, `grade/replay`, external integer comparator, accounting, cleanup and signatures. | Positive control passes, wrong answer fails, forged logs have no effect. Two cold replays agree. Stop intake on isolation failure; no bare-host fallback. |
+| P3 · Agents | `run`, `exec`, public `check`, exit-based collection and explicit `submit`. Pilot Harbor and pin two CLI recipes. | Script edits and offline patches produce the same digest. Two independent clients require no grader changes. Unsupported network or sealing policies mean external-only submissions. |
+| P4 · CFU replay | Pin the hardware image, one original workload, a known candidate and negative controls. Wrap preparation, build, simulation and cost inside the suite with an isolated legacy state adapter. | Compare correctness, failure reasons, raw cycles, speed floor and cost basis. Explain every discrepancy. If no old positive control exists, create a human baseline, never invent history. |
+| P5 · Hidden cases | [New ABI](05-cfu.md), generator, external observation, independent controls, meaningful execution checks and a second substantial task. | Reject fixed answers, public-only solutions, timing tampering, false output, no-op designs and mismatched RTL. No positive control means no leaderboard. |
+| P6 · Default switch | Release lock, quickstart, integration and authoring guides, compatibility matrix. Core-only install by default; EDA, Harbor and the old solver are optional. | Run a general task without hardware submodules. Validate the hardware image independently. Keep compatibility paths until users can migrate; never rewrite historical scores. |
 
-**第一周建议只承诺 P1 与 P2 的小题闭环**，不同时拆仓、重写 Agent 或启动商业综合。P1 的第一份变更就是把文档中的样题、补丁、预期摘要和负例固化成 fixture。P2 做完才有依据估算大规模 runner 的并发、缓存与存储；CFU 并发按实际 CPU、内存、磁盘和许可证槽位限制，不按模型并发数直接放大。
+First target: turn the sample files, expected digests and rejected answers into fixtures, then close the P2 loop. Avoid splitting repositories, rewriting agents or starting commercial synthesis at the same time. Estimate runner concurrency and storage only after measurement. Limit hardware concurrency by CPU, memory, disk and license slots, not model concurrency alone.
 
-## 2. 清理不是按目录年龄删除
+## Cleanup inventory
 
-盘点基于 `9e7ed47b` 的 Git 跟踪文件、调用点和子模块状态。未发现内部引用不代表没有外部调用者。按“停止默认加载 → 给出替代 → 验证 → 删除”处理。**以下只有标为本轮的项目实际清理，其余均为计划。**
+The original inventory used `9e7ed47b`. The last complete tree before the English documentation and tool cleanup is `2750038f`. See [recovery instructions](../docs/README.md#recovering-retired-material). A missing internal caller does not rule out an external user.
 
-| 对象 | 证据、处理及删除门槛 |
+| Scope | Decision and evidence |
 | --- | --- |
-| **本轮：误跟踪的 CPython 3.10 缓存** | `skills/cfu-designer/scripts/__pycache__/yosys_cost_report.cpython-310.pyc` 已被根忽略规则覆盖，[对应源码](../skills/cfu-designer/scripts/yosys_cost_report.py)存在。只删该二进制缓存；不删脚本，不全盘清缓存。 |
-| **本轮：重复代码片段与协议说明** | [项目首页](../README.md)重复的 MiCo 插件示例改为链接至[专页](../README_MICO.md)；[参考 Agent 手册](../agents/LEGACY.md)与[自定义题说明](../benchmarks/custom/README.md)的当前协议改为 v2。不改历史记录和 v1 兼容测试。 |
-| **本轮：退役 `exp.sh`** | 仓库内未发现调用方。一次性实验参数已放入[旧版手册](../agents/LEGACY.md#retired-experiment-shortcut)，外部使用者请迁往[参数化消融入口](../agents/experiments/run_ablation.py)。 |
-| **本轮：隔离固定流程和长 Prompt** | [旧求解器](../agents/cfu_design_agent/legacy/)按需加载，保留旧 import 和 CLI；[声明校验](../agents/cfu_design_agent/runtime/declaration.py)独立于阶段执行器。四份 LangGraph 上游文档快照改为官方链接。原流程节点和实验代码仍在，不代表 P4 已完成。 |
-| 根部 `gen_test.sh`、`sim_test.sh`、`sim_*_mico.sh`、`gen_soc*.sh` | 生成与仿真脚本的位宽、缓存、平台参数并不相同，不是按文件名可判定的副本。先登记参数和外部调用；映射为平台配方，核对完整 argv、ELF 和 SoC 参数后再退旧入口。 |
-| `agents/experiments/run_{matrix,ablation,sweep}.py`、`ablation_isa_conformance.sh` | 前几项共享实验基础设施，但默认选层、历史处理与消融对照不同。新批次只走一套调度；在旧实验能只读汇总、参数可映射且维持一版弃用期后，去掉重复启动路径，不删历史解析。 |
-| [旧采集](../agents/experiments/harness/collection.py)、[报告](../agents/experiments/harness/reporting.py) | 采集对 v1 有专门文案，其余走一般提示；报告仍有 v1 字样。应按实际协议生成说明，给 legacy/v1/v2/未知各建快照测试，禁止对历史数据全局替换字符串。 |
-| `agents/cfu_design_agent/{flow,state,stages,ir}`、LLM、提示和记忆 | 从默认安装和新评分依赖移出，作为 `legacy-cfu` 基线保留。[实现分派](../agents/cfu_design_agent/stages/implement/__init__.py)仍会调用独立 HW/SW 路径和旧 gate 模式；不能因存在 unified 就删。保留 API、测试 patch 点与旧 checkpoint 读取。 |
-| `tools/bncfu_*`、`tools/*llama*`、`README_BNRV_SoC.md`、相关设计笔记 | 专题实验，不属于通用运行时。默认包不收；对照入口、相对路径和复现说明齐全后才迁往独立示例或带版本的归档。不要把人工对照当成无用代码。 |
-| `docker/`、`run_docker.sh`、`doc/`、`.github/workflows/`、`build.mill` | 老开发环境、上游资料和构建入口不是安全沙盒。新评测镜像另建最小上下文；先核对 CI、文档发布、许可证与替代构建，再决定是否退役。不影响原 Scala 构建。 |
-| `src/`、`project/`、`build.sbt`、`skills/cfu-designer/`、`benchmarks/custom/` | 专业赛道资产，保留物理路径。平台、模板、成本脚本可能被构建和策略按路径引用；`.v` 有跟踪的 Verilog 起始模板，禁止按后缀清理。 |
-| `sw/`、`ext/*`、`benchmarks/{embench-iot,PolyBenchC}` | 七个 gitlink 作为版本锁输入，按题选用。通用安装不递归拉取；从未使用某套题不等于可删子模块。拆仓须先证明从固定提交可重建且满足再分发要求。 |
-| `agents/generated/`、仿真、综合、配置及其他本地结果 | 不迁成样题，不进入公开镜像，不运行全局清理。只允许按运行 ID、保留期和证据引用单独做未来的垃圾回收；未识别归属的一律保留。 |
+| Completed: generated files and duplicate guides | Removed the tracked CPython 3.10 cache, not the [Yosys source](../skills/cfu-designer/scripts/yosys_cost_report.py). Consolidated [MiCo instructions](../README_MICO.md) and corrected v2 measurement documentation in the [solver manual](../agents/LEGACY.md) and [workload guide](../benchmarks/custom/README.md). |
+| Completed: solver boundary | [Fixed workflow and prompts](../agents/cfu_design_agent/legacy/) load on demand. [Declaration checks](../agents/cfu_design_agent/runtime/declaration.py) run independently. Old CLI and import paths remain. Replaced upstream LangGraph snapshots with official links. This is not yet independent CFU grading. |
+| Completed: documentation | English is the primary language for maintained material. Preserve original-language research notes in the [archive](../docs/archive/README.md). Five superseded proposals have a [replacement map](../docs/README.md#recovering-retired-material). |
+| Completed: launchers | Retired the hardcoded `exp.sh` with its [recipe](../agents/LEGACY.md#retired-experiment-shortcut) preserved. Removed the privileged desktop launcher. Moved six unique generation and simulation presets without changing arguments. Four documented root entry points remain. See the [shell inventory](../scripts/README.md). |
+| Completed: historical utilities | Retired four utilities tied to an external source tree or dated result batches. Keep five [hardware drivers](../tools/README.md) together: they depend on root-relative paths or sibling imports and are referenced by the validation guide. Do not include these drivers in the future core package. |
+| Pending: experiment launchers | Matrix, ablation, sweep and the ISA/conformance script share infrastructure but differ in defaults and historical behavior. Migrate scheduling once. Retire duplicate entry points only after read-only aggregation, argument mapping and one deprecation cycle. |
+| Pending: reporting | [Collection](../agents/experiments/harness/collection.py) has v1-specific notices; [reporting](../agents/experiments/harness/reporting.py) still contains v1 wording. Add separate legacy/v1/v2/unknown fixtures rather than rewriting archived data. |
+| Preserve: reference solver | Keep `flow`, `state`, `stages`, `ir`, transport and memory out of the future core installation. [Dispatch](../agents/cfu_design_agent/stages/implement/__init__.py) still uses separate hardware/software delivery and gate mode. Preserve public imports, mock targets and checkpoint readers. |
+| Preserve: platform and build assets | `src/`, `project/`, `build.sbt`, `skills/cfu-designer/` and `benchmarks/custom/` have path-sensitive inputs, including tracked Verilog templates. Keep Docker build helpers, LiteX, CI and Mill until their build and publication roles have verified replacements. |
+| Preserve: submodules and results | Lock all seven gitlinks under `sw`, `ext` and `benchmarks` as applicable. Do not require recursive checkout for the future core. Do not publish or bulk-delete generated runs, local configuration, simulation or synthesis data. Any future retention policy must check ownership and evidence references. |
 
-## 3. 每次删除的检查点
+## Review checklist
 
-1. 从干净基线登记跟踪状态和子模块本地改动，查 CLI、动态导入、脚本、测试 mock、YAML 策略、缓存键、构建规则、文档和 CI 的引用。删除候选逐项列出替代、责任人、最后兼容版本和可恢复的 Git SHA。
-2. 先用发布清单排除，而不是移动源文件。旧入口至少跨一个发布周期提供迁移说明；旧记录只能原样读或新建带来源标记的导入记录，不能“升级”成正式分数。行为替换、目录移动、最终删除分开提交，发现回归只回退对应变更。
-3. 针对性回归：现有模块布局、提交、完整性、可见性和仿真结果用离线 `unittest`；新核心 CI 不装旧 Agent。涉及 Python 全量测试先确认固定生成路径可安全使用，禁止真实 LLM；硬件变更再做编译、匹配 ELF 的标量/候选仿真和相应成本验证。文档检查不替代这些测试。
+1. Record dirty files and submodule state. Check CLI users, dynamic imports, shell paths, mock targets, access policies, cache keys, build rules, documentation and CI. Name a replacement, maintainer, last compatible revision and rollback path for each retirement.
+2. Prefer excluding an asset from distribution before moving it. Preserve historical records read-only or explicitly mark imports. Review behavioral changes, moves and deletion separately so rollback is local.
+3. Run focused offline tests for imports, submissions, integrity, visibility and verdicts. Check fixed artifact locations before running full Python discovery. Never contact a live model in automated tests. Hardware changes additionally require matched builds, scalar and candidate simulation and relevant cost checks. Syntax or argument checks are not hardware validation.
 
-## 4. 什么时候可以说“通用化完成”
+## Definition of done
 
-- 无 `sw`、EDA、LangGraph 和模型凭据也能给普通软件题导入、评分、重放；新增另一类任务仅改套件及发布锁。
-- 至少两种独立 coding agent 与一份离线补丁走相同收卷和判分；切换 Prompt 无需改内核。重复样本、平台重试和隐藏反馈不会相互混淆。
-- 旧 CFU 对照能解释每项差异；新赛道既有可信正例又能拒绝负例，公开工程中无私有标记。证据不足的赛道明确降级，不由旧 Agent 的成功状态补分。
-- 一份公开报告能追溯到锁、样本、回执、判决和复评记录；报告写清覆盖缺口及权限，没有跨协议或跨信任等级混排。
+- Import, grade and replay a software task without `sw`, EDA, LangGraph or model credentials. Add another domain by changing only its suite and release lock.
+- Use the same collector and grader for two coding agents and an offline submission. Prompt changes require no core changes. Keep samples, retries and hidden feedback separate.
+- Explain every CFU replay difference. Validate new tasks with positive and negative controls, check public bundles for private markers and explicitly downgrade weak evidence.
+- Trace every published result to its release lock, sample, receipt, verdict and replay record. Report incomplete coverage and permissions. Never rank across incompatible protocols or trust levels.

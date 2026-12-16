@@ -32,7 +32,7 @@
 | SHA verifier 覆盖 32B、EDN 全部 kernel 均受检 | 当前 SHA 只比较 8B；EDN 最终状态漏掉/覆盖了部分 kernel 输出，见下文 |
 | 把 xgboost 改成 `r*12>=N` | 那仍只是很宽松的模型准确率阈值，且并无依据认定这是预期规格。新验收比较逐样本预测，不擅自猜上游阈值 |
 
-当前机制见[框架说明](../agents/LEGACY.md#benchmark-verifier-visibility)、[单次 simulation 判定](<../agents/cfu_design_agent/stages/verify/software.py#L133-L205>)和[结构冻结规则](<../agents/cfu_design_agent/benchmark/embench_integrity.py#L285-L358>)。隐藏 oracle 是披露控制，不是语义验证。
+当前机制见[框架说明](../../agents/LEGACY.md#benchmark-verifier-visibility)、[单次 simulation 判定](<../../agents/cfu_design_agent/stages/verify/software.py#L133-L205>)和[结构冻结规则](<../../agents/cfu_design_agent/benchmark/embench_integrity.py#L285-L358>)。隐藏 oracle 是披露控制，不是语义验证。
 
 ## 2. 需要防什么、不禁止什么
 
@@ -288,12 +288,12 @@ huffbench 必须增加压缩产物边界：码表/格式 metadata、有效 bit �
 
 源码复核中的关键位置：
 
-- [SHA 的 32B/8word 定义](<../benchmarks/embench-iot/src/nettle-sha256/nettle-sha256.c#L168-L178>)与[只循环 8 次的旧 verifier](<../benchmarks/embench-iot/src/nettle-sha256/nettle-sha256.c#L429-L441>)。
-- [xgboost 计数与阈值](<../benchmarks/embench-iot/src/xgboost/testbench.c#L31-L60>)：GSF=1 时合法非负 count 自动满足阈值，但这不等于验证预测。
-- [huffbench 先复制、再 compdecomp](<../benchmarks/embench-iot/src/huffbench/libhuffbench.c#L484-L500>)及[往返校验](<../benchmarks/embench-iot/src/huffbench/libhuffbench.c#L453-L457>)。
-- [EDN 的多阶段调用](<../benchmarks/embench-iot/src/edn/libedn.c#L374-L381>)与[最终验证范围](<../benchmarks/embench-iot/src/edn/libedn.c#L413-L414>)。
-- [depthconv 的实际形状](<../benchmarks/embench-iot/src/depthconv/depthconv.c#L297-L312>)。
-- [WikiSort 九类覆盖同一数组](<../benchmarks/embench-iot/src/wikisort/libwikisort.c#L1091-L1106>)。
+- [SHA 的 32B/8word 定义](<../../benchmarks/embench-iot/src/nettle-sha256/nettle-sha256.c#L168-L178>)与[只循环 8 次的旧 verifier](<../../benchmarks/embench-iot/src/nettle-sha256/nettle-sha256.c#L429-L441>)。
+- [xgboost 计数与阈值](<../../benchmarks/embench-iot/src/xgboost/testbench.c#L31-L60>)：GSF=1 时合法非负 count 自动满足阈值，但这不等于验证预测。
+- [huffbench 先复制、再 compdecomp](<../../benchmarks/embench-iot/src/huffbench/libhuffbench.c#L484-L500>)及[往返校验](<../../benchmarks/embench-iot/src/huffbench/libhuffbench.c#L453-L457>)。
+- [EDN 的多阶段调用](<../../benchmarks/embench-iot/src/edn/libedn.c#L374-L381>)与[最终验证范围](<../../benchmarks/embench-iot/src/edn/libedn.c#L413-L414>)。
+- [depthconv 的实际形状](<../../benchmarks/embench-iot/src/depthconv/depthconv.c#L297-L312>)。
+- [WikiSort 九类覆盖同一数组](<../../benchmarks/embench-iot/src/wikisort/libwikisort.c#L1091-L1106>)。
 
 ## 7. 用例策略：数量只是预算，覆盖才是目标
 
@@ -433,12 +433,12 @@ agents/tests/
 
 | 现有位置 | 改动方向 |
 |---|---|
-| [Embench prepare](<../agents/cfu_design_agent/benchmark/embench.py#L234-L335>) | 从 registry 选 spec、生成两套 semantic bridge、在元数据记录版本/hash；只改 run-scoped 副本，不动 submodule |
-| [结构完整性](<../agents/cfu_design_agent/benchmark/embench_integrity.py>) | 保护 spec/bridge/driver/hash；semantic 转换后的合法结构建立独立基线，不关掉原始保护 |
-| [build/sim argv](<../agents/cfu_design_agent/runtime/commands.py#L59-L113>) | 加 semantic ELF/manifest 输入与独立build路径；不接受任意 Agent 命令 |
-| [software simulation](<../agents/cfu_design_agent/stages/verify/software.py>) | 顺序执行原 smoke + semantic runner +分布测量，汇总子 verdict 到现有 sim rung；无须每个case建图节点 |
-| [parallel validation](<../agents/cfu_design_agent/stages/verify/parallel.py>) | 保留现有 sim/cost coordinator；semantic 作为 sim worker内部有界任务，不引入新的异步编排体系 |
-| [MiCoSocSim](<../src/main/scala/vexiiriscv/soc/mico/MiCoSocSim.scala#L100-L149>) | 扩展可选 ready/begin/end/mailbox/trace monitor；现有只围绕 pass/fail 结束，尚不支持本文transport |
+| [Embench prepare](<../../agents/cfu_design_agent/benchmark/embench.py#L234-L335>) | 从 registry 选 spec、生成两套 semantic bridge、在元数据记录版本/hash；只改 run-scoped 副本，不动 submodule |
+| [结构完整性](<../../agents/cfu_design_agent/benchmark/embench_integrity.py>) | 保护 spec/bridge/driver/hash；semantic 转换后的合法结构建立独立基线，不关掉原始保护 |
+| [build/sim argv](<../../agents/cfu_design_agent/runtime/commands.py#L59-L113>) | 加 semantic ELF/manifest 输入与独立build路径；不接受任意 Agent 命令 |
+| [software simulation](<../../agents/cfu_design_agent/stages/verify/software.py>) | 顺序执行原 smoke + semantic runner +分布测量，汇总子 verdict 到现有 sim rung；无须每个case建图节点 |
+| [parallel validation](<../../agents/cfu_design_agent/stages/verify/parallel.py>) | 保留现有 sim/cost coordinator；semantic 作为 sim worker内部有界任务，不引入新的异步编排体系 |
+| [MiCoSocSim](<../../src/main/scala/vexiiriscv/soc/mico/MiCoSocSim.scala#L100-L149>) | 扩展可选 ready/begin/end/mailbox/trace monitor；现有只围绕 pass/fail 结束，尚不支持本文transport |
 | runtime policy/source visibility/provenance/dependencies/cache | 私有artifact ACL、候选快照及spec hash绑定、旧证据失效、清理/并发隔离 |
 | gate/report/state | 保存semantic独立结果与覆盖/限制；最终排名必须检查新协议，而不是只沿用旧sim.ok |
 

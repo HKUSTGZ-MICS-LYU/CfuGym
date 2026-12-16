@@ -1,49 +1,49 @@
-# 05 · 让 CFU 成为第一个专业赛道，而非通用框架的前提
+# 05 · CFU co-design as a specialist track
 
-[总览](README.md) · [样本与评分](02-contracts.md) · [落地顺序](06-migration.md)
+[Overview](README.md) · [Sampling and scoring](02-contracts.md) · [Rollout](06-migration.md)
 
-## 1. 先做两个不可混排的版本
+## Keep two tracks separate
 
-| | `cfu-replay`：迁移对照 | `cfu-hidden`：新协议候选 |
+| | `cfu-replay` — migration control | `cfu-hidden` — proposed new protocol |
 | --- | --- | --- |
-| 目的 | 检查从旧框架抽出验证器有没有改答案 | 验证交付设计是否在未见合法输入上正确且有收益 |
-| 输入 | 原始受控工程、既有适配与固定 fixture | 公开接口、公开开发样例、另行冻结的隐藏输入域与生成器 |
-| 标准 | 同版本、同构建参数、同平台下逐项对照 | 外部比较器、独立观测、冻结后的全新验证 |
-| 发布限制 | 不能说通过了隐藏测试；不以旧结果代替复评 | 新 ABI 和新计时边界须发新协议，不回填老成绩 |
+| Goal | Verify that extracting the grader preserves existing verdicts | Test correctness and speed on unseen legal inputs |
+| Inputs | Controlled original project, adapters and fixed fixtures | Public ABI and development cases; independently frozen hidden inputs and generator |
+| Evidence | Compare like-for-like builds, platform, protocol and parameters | External comparisons and independent observations in a fresh worker |
+| Reporting | Replay actual submissions; do not claim hidden coverage | Version the new ABI and timing boundaries; never backfill old scores |
 
-### 先把旧协议认准
+### Existing measurement rules
 
-- 当前 [Embench 适配器](../agents/cfu_design_agent/benchmark/embench.py) 与[完整性规则](../agents/cfu_design_agent/benchmark/embench_integrity.py)均为 `cold_single_invocation_v2`。无预热、两个 scale 都是 1。`reference` 算基线；带插桩的 `profile` 只供定位；`cfu` 才是候选。不要从旧报告中的 v1 文案推断计时范围。
-- [软件判定](../agents/cfu_design_agent/stages/verify/software.py)区分正确性、计时、实际变更、草稿、完整性和加速下限；[门槛](../agents/cfu_design_agent/flow/gates.py)是 `reference_cycles * 100 // cfu_cycles >= 105`。`speedup_floor` 可以有有效观测，但不是达标。不能把“可测”转成“通过”。原有 `dev` 自测、IR、编译成功均不能代替正式仿真。
-- [SoC 验证](../agents/cfu_design_agent/stages/verify/soc.py)的 RTL 冻结有条件：非草稿、启用成本且使用 Vivado 等。不能假定所有旧结果都有完整快照。原 [RTL 文件集](../agents/cfu_design_agent/runtime/rtl_snapshot.py) 与[当前候选归因](../agents/cfu_design_agent/runtime/provenance.py)是新证据设计的起点，不是所有历史数据均可信的证明。
+- The [Embench adapter](../agents/cfu_design_agent/benchmark/embench.py) and [integrity checks](../agents/cfu_design_agent/benchmark/embench_integrity.py) use `cold_single_invocation_v2`: no warmup and both scale factors set to one. `reference` measures the baseline, instrumented `profile` identifies hotspots, and `cfu` measures the candidate. Do not infer scope from v1 report text.
+- The [simulation verdict](../agents/cfu_design_agent/stages/verify/software.py) distinguishes correctness, timing, actual changes, draft status, integrity and the [speed threshold](../agents/cfu_design_agent/flow/gates.py): `reference_cycles * 100 // cfu_cycles >= 105`. A `speedup_floor` outcome may be measurable but is not a pass. Development tests, IR and compilation cannot replace simulation.
+- [SoC verification](../agents/cfu_design_agent/stages/verify/soc.py) freezes RTL only under certain conditions, including non-draft status and enabled Vivado costing. Do not assume every old record contains a complete [RTL snapshot](../agents/cfu_design_agent/runtime/rtl_snapshot.py). Check [candidate provenance](../agents/cfu_design_agent/runtime/provenance.py) before attributing measurements.
 
-## 2. 首题设计：`cfu/popcount-hamming`
+## First new task: `cfu/popcount-hamming`
 
-从[现有工作负载](../benchmarks/custom/src/popcount-hamming/popcount_hamming.c)取材。原版是固定语料，期望值和生成逻辑在同一源文件里，`benchmark_body` 还将打包值与索引异或。**只遮住 `verify_benchmark` 函数体既挡不住常量，也不能逐项证明三个答案正确。** 因此回放题保留原行为，新题不分发含期望值的原始文件。
+The [existing workload](../benchmarks/custom/src/popcount-hamming/popcount_hamming.c) uses a fixed corpus, puts expected constants beside the generator and XORs packed scan results with the winning index. Masking only the body of `verify_benchmark` neither hides the constants nor proves all three outputs separately. Preserve this behavior for replay. Do not distribute the original answer-bearing source in the hidden track.
 
-### 拟公开的题面附件
+### Public specification
 
-- 固定 `n=256`，每条记录及查询各 16 个 `uint32_t`，4 字节对齐，按行连续存放。距离为逐字 XOR 后的置位数之和。最小值并列选最小索引；距离 **≤ 200** 计命中，输入不得改动。要求对所有合法数据成立，不能只支持原簇分布。
-- 提供只读 `spec.md`、内存布局、总线与握手契约、公开标量实现、开发驱动和工具版本。首版仅开放 Verilog + C，交付路径为 `design/AgentCfuVerilog.v`、`src/kernel.c`；ABI 原型见下。用预留的固定 CFU 指令接口，软件包装和译码约束由题包给定。不要求写 ISA YAML。自定义编码另开 `open-isa` 赛道，不能静默改动本题。
+- Use `n=256` signatures and one query, each 16 consecutive `uint32_t` words aligned to four bytes. Signatures are row-major. Distance is the sum of population counts of wordwise XORs. Report the minimum distance, the **first** index attaining it, and the number of distances **≤ 200**. Do not mutate inputs. Support all legal data, not just the original clusters.
+- Provide a read-only `spec.md`, memory map, bus and handshake contract, scalar implementation, development driver and tool versions. Initially allow only Verilog and C. Collect `design/AgentCfuVerilog.v` and `src/kernel.c`. The task supplies a fixed reserved instruction interface, software wrapper and decode constraints. No ISA YAML required. Custom encodings belong in a separate `open-isa` track.
 
 ```c
 void hamming_scan(const uint32_t *sigs, const uint32_t *query,
                   uint32_t *min_dist, uint32_t *first_index, uint32_t *hits);
 ```
 
-- 公开对照：全零查询，记录全零时应返回 `(0,0,256)`，记录全一时为 `(512,0,0)`。私有集覆盖重复最优、非零首次最优位置、阈值两侧及恰等于阈值、稀疏、稠密和随机数据。题目冻结前人工核查标量实现与另一独立实现一致。每个批次全部 Agent 使用同一冻结集，不能根据参赛者表现换题。
+- With a zero query, all-zero records yield `(0,0,256)` and all-one records yield `(512,0,0)`. Include hidden ties, nonzero first winners, threshold neighbors and exact equality, sparse, dense and random data. Cross-check the scalar reference against an independent implementation before freezing. Use the same cases for every agent in a batch; do not adapt them to results.
 
-### 复评执行顺序
+### Independent grading sequence
 
-| 步骤 | 迁移来源与新要求 | 不可接受的替代 |
+| Step | Required evidence | Reject as a substitute |
 | --- | --- | --- |
-| 1. 准备 | 从锁定 gitlink 和工具链准备只读平台；[overlay 映射](../agents/cfu_design_agent/runtime/tools.py)指向本次设计副本。基线和候选分开构建，映射 `src/kernel.c` 到新驱动的独立编译单元。 | 把仓库或 `sw/` 原树作为共享可写目录；把候选路径直接插进 sbt 命令 |
-| 2. 完整性 | 核对平台、入口、驱动、链接参数和禁改区摘要；保留[硬件检查](../agents/cfu_design_agent/runtime/hardware_integrity.py)及适用的[指令](../agents/cfu_design_agent/runtime/instruction_encoding.py)、[软件编码](../agents/cfu_design_agent/runtime/software_encoding.py)检查，按语言标明覆盖范围。 | 将原本面向整份 Embench C 文件的检查原样用于新 ABI；认为静态规则可证明语义 |
-| 3. 构建与冻结 | 锁定 JDK/sbt/SpinalHDL、交叉 GCC、Verilator、Yosys 与 SoC 参数。隔离构建，记录候选、固件 ELF、综合用硬件 RTL、ROM、仿真配置和派生关系。Scala、Amaranth 的生成器同样按不可信程序隔离。 | 把模型交来的 ELF/RTL 日志当来源证明；只哈希顶层 RTL |
-| 4. 正确性 | 裁判在候选外生成预期，逐例校验三个输出、输入完整性、终止状态；保留 [CFU 状态检查](../agents/cfu_design_agent/benchmark/cfu_execution.py)。对硬件赛道再从受控仿真器观测有效调用与响应，检查改动确实被执行。 | 相信软件打印的 `PASS`、自报周期或单个摘要；把“发生过一次调用”当有效加速证明 |
-| 5. 计时 | 每例独立冷复位、一次调用；相同数据、编译优化、ISA、内存和平台。输入装载与判定在区间外，候选必要配置、搬运和计算在区间内。由可信仿真观测点取周期，拒绝缺失、非正数和范围异常。 | 用 profile、静态 IR 或 wall time 代替 SoC cycles；允许候选自选计时边界 |
-| 6. 成本 | 首版 Yosys 固定目标、顶层及参数，记录范围和资源向量；与仿真绑定同一冻结设计，允许有可追溯的不同包装。Vivado 另设受许可的赛道。 | 用仿真专用 RTL 做综合，或混算独立 CFU、整 SoC、Yosys、Vivado 的数值 |
+| 1. Prepare | Pin gitlinks and tools. Mount a read-only platform. Map [design overlays](../agents/cfu_design_agent/runtime/tools.py) into the run copy, compile `src/kernel.c` as a separate unit, and build the baseline separately. | Shared writable checkout or `sw/`; interpolating candidate paths into sbt commands. |
+| 2. Check integrity | Verify platform, entry points, driver, linker settings and protected digests. Keep [hardware integrity](../agents/cfu_design_agent/runtime/hardware_integrity.py), [instruction](../agents/cfu_design_agent/runtime/instruction_encoding.py) and [software encoding](../agents/cfu_design_agent/runtime/software_encoding.py) checks where applicable. State language coverage. | Applying whole-file Embench checks unchanged to a new ABI or claiming static semantic proof. |
+| 3. Build and freeze | Lock JDK/sbt/SpinalHDL, cross-GCC, Verilator, Yosys and SoC parameters. Record source, ELF, synthesis RTL, ROM, simulation settings and their derivation. Isolate Scala and Amaranth generators as untrusted programs. | Self-reported build logs or a hash of only the top-level module. |
+| 4. Verify | Compute expectations externally. Check three outputs, input integrity, termination and [CFU status](../agents/cfu_design_agent/benchmark/cfu_execution.py) per case. Observe meaningful operations and responses in the controlled simulator. | Software-printed `PASS`, self-reported cycles, a single digest or one decorative CFU call. |
+| 5. Measure | Cold reset and one invocation per case, identical data, optimization, ISA, memory and platform. Exclude input loading and judging. Include required configuration, data movement and computation. Measure at trusted simulator boundaries and reject missing, nonpositive or implausible counts. | Instrumented profiles, IR estimates, wall time or candidate-selected timing boundaries. |
+| 6. Cost | Pin Yosys target, top and arguments. Record the resource vector and scope. Bind simulation and synthesis to the same frozen design with traceable wrappers. Keep licensed Vivado results separate. | Simulation-only RTL for synthesis or pooling standalone, SoC, Yosys and Vivado numbers. |
 
-**新题拟定判分**：全部必需用例正确、完整性通过、有真实 CFU 执行、设计有效变更且所有计时有效后，计算 `floor(100 × Σreference_cycles / Σcandidate_cycles)`，不平均各例倍率。首版沿用 `>=105` 为速度门槛，另要求固定目标下 Yosys 综合成功；资源向量单列，不设未经校准的面积权重。达标才 `passed`。错误或证据失配时不发布可排名速度；速度未达标但观测有效则保留诊断值。固定工作量以外的题型须另定权重。首批只发布逐题成功率、有效覆盖和资源/速度散点，不以幸存快题的均值排名。
+**Proposed hidden score:** require every case to be correct, integrity checks to pass, actual CFU execution, a changed design and valid timing for every case. Compute `floor(100 × Σreference_cycles / Σcandidate_cycles)`, not a mean of per-case speedups. Initially require at least `105` and a successful Yosys build on the fixed target. Report resources separately without uncalibrated area weights. Retain valid below-threshold observations for diagnosis, not as passes. Never rank invalid or mismatched measurements. Define weights separately for variable-work tasks. Report per-task success, valid coverage and resource/speed tradeoffs, not a mean over surviving fast cases.
 
-**上线闸门**：若不能在候选控制范围外可靠获得输出和计时、不能保证编译/生成阶段看不到预期，或没有可重建的达标正例，则只发布 `cfu-replay` 诊断结果。后续再扩到 `median3x3` 等不同输出形态；多语言时分别核验生成链与平台约束后再分组。
+**Release gate:** publish only replay diagnostics if outputs or timing cannot be independently observed, build and generation can access expected answers, or no passing control is reproducible. Next add a different output shape such as `median3x3`. Verify each language's generation chain and platform constraints before comparing groups.

@@ -1,19 +1,21 @@
-# 04 · 接入任意 coding agent，不规定解题流程
+# 04 · Agent and prompt integration
 
-[总览](README.md) · [任务与回执](02-contracts.md) · [安全要求](03-sandbox.md)
+[Overview](README.md) · [Tasks and receipts](02-contracts.md) · [Sandbox requirements](03-sandbox.md)
 
-## 1. 接入只需要什么
+## Minimal interface
 
-**最小接口是一段题面、一个当前目录和一个结束信号。** Agent 在 `/work` 自由读、改、编译、写测试、并行探索；临时文件放 `/scratch`。平台不解释对话，不解析最终总结作为补丁，不要求特定的工具调用序列。测试、收卷和复评各自有明确责任。
+An agent needs **an instruction, a working directory and a completion signal**. It can read, edit, build, test and explore alternatives in `/work`, with temporary files in `/scratch`. The platform does not interpret conversation history, parse a final summary as a diff or mandate a tool sequence. Public checks, submission and grading have separate owners.
 
-| 接入方式 | 适合对象 | 需要实现的部分 |
+| Route | Intended use | Adapter responsibility |
 | --- | --- | --- |
-| `predictions` | 手写补丁、第三方平台、历史输出 | 提供定位到任务版本的补丁或文件；可复评质量，不能认证求解时间与工具权限 |
-| `exec` | 非交互 CLI、脚本、容器内 SDK 包装器 | 配置固定可执行文件和参数、题面输入方式、退出码；可完全不懂本项目 API |
-| `harbor` | 已有 Codex、Claude Code、OpenHands 等适配 | 复用上游配方，导出公开任务，绑定 trial 到样本；必须通过[运行器验收](01-architecture.md) |
-| `legacy-cfu` | 仓库原 LangGraph 解法 | 先从最终 workspace 导出合法文件，按外部答案重评。独立迁到公开视图后才可申请同组比较 |
+| `predictions` | Human patches, third-party systems, historical output | Bind files or a patch to a task revision. Regrade the answer without certifying solve time or tool permissions. |
+| `exec` | Noninteractive CLI, script or in-container SDK wrapper | Declare the executable, arguments, prompt transport and exit behavior. No benchmark SDK required. |
+| `harbor` | Existing Codex, Claude Code or OpenHands integrations | Export public tasks, reuse recipes and bind trials to samples. Meet the [runner acceptance test](01-architecture.md#harbor-acceptance-test). |
+| `legacy-cfu` | Original LangGraph solver | First export allowed final workspace files as external submissions. Qualify for managed comparisons only after moving to the same public view. |
 
-### 通用 CLI 配方示例（提案，不是某家 CLI 的真实参数）
+### Example recipe
+
+This is a proposed interface, not a real vendor command:
 
 ```json
 {
@@ -29,35 +31,35 @@
 }
 ```
 
-主控从已审查的配方目录解析程序和镜像，不接受任务中夹带的宿主命令。题面以 UTF-8 经 stdin、只读文件或一个独立 argv 参数传递，不经 shell 插值。工具版本、模型 ID、可见系统提示/附加指令摘要、插件、推理配置和权限策略进配方锁；客户端内部不可见项标 `unknown`，不得声称完整复现。模型代理负责计量，不能计量的配置只能参与墙钟组。
+The controller resolves the program and image from a reviewed recipe registry. Do not accept host commands from tasks. Deliver the UTF-8 prompt over stdin, a read-only file or one argv element, never via shell interpolation. Lock the client version, model ID, visible system and extra instruction digests, plugins, inference options and permissions. Record opaque settings as `unknown`; do not claim exact reproducibility. Use proxy metering for token budgets. Unmetered clients can participate only in wall-time groups.
 
-## 2. 三种交卷体验，共用一个收卷器
+## Three ways to finish, one collector
 
-- **默认：退出即交。** 受管程序在截止前正常退出 0，主控收取当前文件。无需 `git commit`、生成 diff、说“完成”或调用工具。退出 0 不代表答对；无有效变更记 `invalid`。非零退出且未封存为 `failed/agent_exit`，到期无封存为 `timeout`，不能把半成品自动打成成功。
-- **可选：显式交卷。** `bench submit` 是沙盒内的窄接口，只发出本样本的结束请求，不接受任意文件路径或判分参数。主控按自己持有的任务锁冻结当前内容。一次最终请求即结束，迟到的写入、退出和请求都不改变它。可有摘要和 `complete/draft` 声明，默认 `complete`；`draft` 可留档但不得分。格式/范围错误可提前用公开 `bench check` 自检。
-- **离线：直接交补丁。** 接受旧结果或没有受管运行环境的 Agent，同一题用同一评分器，但报告明确标记为 `external`。只有最终文件可信重判，原来的运行次数、成本或通过日志不可据此背书。
+- **Normal exit (default).** On exit 0 before the deadline, collect the current files. No commit, diff, completion phrase or special tool call is necessary. Exit 0 does not imply correctness. Missing required changes are `invalid`. A nonzero exit before sealing is `failed/agent_exit`; reaching the deadline without sealing is `timeout`.
+- **Explicit submission.** `bench submit` sends a finalization request for the current sample only. It accepts no arbitrary paths or grading parameters. The controller freezes files according to its release lock. Later writes, exits or duplicate requests cannot replace the answer. An optional summary and `complete` or `draft` declaration may accompany the request. Default to `complete`; archive drafts without credit. Use `bench check` for public preflight checks.
+- **Offline import.** Use the same grader for patches produced elsewhere, with `external` provenance. Only the final answer can be independently reassessed; previous attempts, costs and claimed pass logs are not certified.
 
-旧 `submit_stage` 是内部阶段事件，一次设计可能触发多次。桥接时**不能**每触发一次就提交，也不能从旧轨迹挑最快候选冒充最终答案。导出最后一版可识别且配套的源文件与声明；任务 ABI 不匹配时给出迁移失败原因，不擅自转成通过。
+The reference solver's `submit_stage` may fire repeatedly. Do not treat every stage event as a final submission or pick the fastest intermediate design. Export the last identifiable, internally consistent source set and declaration. Report ABI mismatches as migration failures.
 
-## 3. Prompt 只讲目标、约束、交付
+## Prompt policy
 
-`bare` 直接交付版本化 `instruction.md`，平台只另附固定环境说明。不自动拼接仓库内研究笔记、旧 `SYSTEM_PROMPT`、技能、分析报告或失败历史。例如 [CFU 样题](05-cfu.md)可以只写：
+In `bare`, send the versioned `instruction.md` with only fixed environment information. Do not inject research notes, the legacy `SYSTEM_PROMPT`, skills, analysis reports or earlier failures. A [CFU task](05-cfu.md) could say:
 
-> 加速 512 位签名的最近邻搜索。对所有合法输入，保持最小距离、首个最优索引和半径内命中数正确。不得改输入、平台和计时逻辑。接口、计分门槛与公开样例见 `/task/spec.md`。只交 `/work/design/AgentCfuVerilog.v` 和 `/work/src/kernel.c`。可运行 `bench check`，退出即可交卷。
+> Accelerate nearest-neighbor search over 512-bit signatures. Preserve the minimum distance, first winning index and number of in-radius matches for all legal inputs. Do not modify the inputs, platform or timer. See `/task/spec.md` for the interface, score threshold and public examples. Submit only `/work/design/AgentCfuVerilog.v` and `/work/src/kernel.c`. You may run `bench check`. Exit normally to submit.
 
-题面短不等于隐瞒规则。`spec.md` 必须给出完整输入域、ABI、可用工具、测试方法、资源限制和评分公式；隐藏的是样本与答案，不是约束。解法可自行决定先写 C、先写 RTL、是否 profile、是否使用子 Agent。
+The short instruction must still point to a complete input domain, ABI, tools, tests, resource limits and scoring formula. Hide cases and answers, not rules. The solver chooses whether to profile, start with hardware or software, or use subagents.
 
-| 组别 | 提供内容 | 可比较的问题 |
+| Group | Supplied context | Question |
 | --- | --- | --- |
-| `bare` | 同一题面与公共接口，禁额外平台提示；保留各客户端固有行为 | 哪套 Agent 系统在同预算下解决更多题？ |
-| `assisted` | 固定额外材料，如教学文档或预先生成的公开 profile；材料按摘要锁定 | 这种材料是否有帮助？同模型、同 Agent 做配对对照 |
-| `custom` | 自带 prompt、技能、规划、多个 Agent；全部受同一累计资源限制 | 自定义系统的最好表现，单列配方与权限 |
+| `bare` | Same public problem and interfaces, no extra platform hints; retain native client behavior | Which agent system solves more tasks under equal budgets? |
+| `assisted` | Fixed, hashed extra material such as a tutorial or public profile | Does the extra context help in paired runs with the same model and agent? |
+| `custom` | Participant prompts, skills, planning and multiple agents under one cumulative limit | What can a custom system achieve? Report permissions and recipe separately. |
 
-只比较模型时还要固定 Agent 版本、工具、提示和推理参数；使用不同 CLI 的实验应称“系统比较”。搜索权限、预算计量方式、外部提交和原框架特权视图不同均应分组，不能合池。
+For model-only comparisons, hold the agent version, tools, prompt and inference parameters fixed. Different CLIs constitute a system comparison. Never pool different search permissions, accounting methods, external submissions or privileged legacy views.
 
-## 4. 建议的用户操作与验收
+## Target CLI and acceptance tests
 
-以下为目标 CLI，用于约束实现范围，**现在不可执行**：
+These commands describe a **future CLI**, not something runnable today:
 
 ```bash
 cfubench validate --release demo-v1
@@ -68,4 +70,4 @@ cfubench replay --receipt receipts/sample-001.json --no-cache
 cfubench report --batch offline-01
 ```
 
-`run` 默认串起求解、收卷和复评；`import` 仅收卷。验证顺序为 noop、固定编辑脚本、只交 diff 的脚本、另一个 CLI。分别检查缺交、相同摘要、截断日志不影响评分、非零退出和超时。自动测试使用离线假客户端及固定文件，不使用真实模型密钥。真实 Agent 互通另做限额手动实验，须记录版本、网络自检、失败样本和实际消耗。
+`run` includes solving, collection and grading; `import` collects only. Test a no-op, a fixed editor, a diff-only script and a second CLI. Check missing submissions, matching digests, truncated logs, nonzero exits and timeouts. Automated tests use offline fakes and fixed files, never live credentials. Run real client integrations separately under explicit limits, recording versions, network checks, failures and actual spend.

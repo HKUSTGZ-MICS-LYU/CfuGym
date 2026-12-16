@@ -781,7 +781,7 @@ This is **cumulative, not full-factorial**: adjacent differences are conditional
 on prior capabilities, not independent effects or interactions. R=3–5 has wide
 uncertainty. IR `auto` may produce labelled approximate IR: static evidence is not
 exact-target instructions, measured cycles or a speedup guarantee. See the
-[detailed experiment design](../docs/agent_pass_at_k_experiment_matrix.md#12-分层消融实验isa-contract--visibility--dev-conformance--llvm-ir).
+[experiment design and historical notes](../docs/agent_pass_at_k_experiment_matrix.md#layered-ablations).
 
 ### Visibility levels
 

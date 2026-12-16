@@ -1,47 +1,47 @@
-# 03 · 开放 shell，隔离裁判
+# 03 · Shell access and independent grading
 
-[总览](README.md) · [提交协议](02-contracts.md) · [CFU 专用检查](05-cfu.md)
+[Overview](README.md) · [Submission contract](02-contracts.md) · [CFU checks](05-cfu.md)
 
-**威胁假设**：Agent 可以执行任意命令，候选代码在编译、生成 RTL、运行测试时也可能执行任意逻辑。提示词、Agent 客户端的权限开关、检查过的 diff、没报错的容器都不是信任根。平台信任的是经审核的发布锁、主控、快照采集器与外部比较器。
+**Threat model:** the solver may run arbitrary commands. Candidate code may run during compilation, RTL generation and testing. A prompt, a client permission setting, a reviewed diff or a clean container exit cannot establish trust. Trust only the reviewed release lock, controller, snapshot collector and external comparator.
 
-## 1. 一次运行的四个区域
+## Four execution zones
 
-| 区域 | 能读写什么 | 不能做什么 |
+| Zone | Access | Restrictions |
 | --- | --- | --- |
-| 主控与收卷器 | 读发布锁、签发任务和回执、维护只追加事件与内容库 | 不执行提交携带的代码或项目构建脚本，不让 Agent 选择宿主机路径 |
-| A · 求解沙盒 | 只读题面、公开工程与工具；私有可写交付区和临时区；按配方访问模型网关 | 无隐藏测试、标准答案、原始 Git 历史、其他运行、宿主机凭据或容器控制接口 |
-| B · 全新构建/运行沙盒 | 从干净基线叠加冻结源码；持有必需工具、当前测试输入和有限输出通道 | 不继承 A 的进程、依赖修改、缓存或卷；无预期答案、签名密钥、最终报告写权限 |
-| J · 可信裁判 | 向 B 提供输入，接收有长度上限的观测值，独立比对预期并签发证据 | 不导入候选代码，不运行候选生成的脚本；不把完整隐藏反馈返回 A |
+| Controller and collector | Read release locks, issue tasks and receipts, maintain append-only events and a content store | Never run submitted code or project build scripts on the host. Agents cannot select host paths. |
+| A · Solver | Read public instructions, sources and tools. Write deliverables and private scratch space. Reach a model proxy only as permitted. | No hidden tests, answers, original Git history, other runs, host credentials or container control sockets. |
+| B · Fresh build and execution worker | Rebuild the frozen sources on a clean baseline. See necessary tools, the current input and a bounded output channel. | No inherited processes, dependency changes, writable caches or volumes from A. No expected answers, signing keys or report access. |
+| J · Trusted judge | Supply inputs to B, collect bounded observations, compare independent expectations and attest evidence. | Never import candidate modules or run candidate-generated scripts. Do not return hidden diagnostics to A. |
 
-先做 `created → solving → sealing → sealed → grading → terminal`。离线提交从 `created` 进入 `sealing`。任一失败有明确的终态记录；只允许从已持久化的 `sealed` 重建复评。显式交卷和正常退出争用同一收卷锁，第一次成功冻结后不再接收改动。
+Managed runs follow `created → solving → sealing → sealed → grading → terminal`. Offline submissions enter `sealing` from `created`. Record every failure. Replay can start only from a durable sealed receipt. Normal exit and explicit submission contend for one lock. Never accept subsequent edits after sealing.
 
-**为什么需要 J**：即使 B 是新容器，候选在其中仍可能写一行漂亮的 `PASS`。对可执行题，由外部驱动发输入、独立比较输出；对必须把测试与候选放在一个进程里的仓库题，记录 `in_process` 的较弱可信等级，增加独立对照或人工复核，不能宣称隐藏逻辑对候选不可见。隐藏输入在执行瞬间可能被候选读到，保证的是预期值不共置、无回传通路，而不是输入永不可见。
+Why separate J from B? Even in a clean container, candidate code can print `PASS`. Drive executable tasks externally and compare their outputs independently. Where repository tests must share the candidate process, label them `in_process`, add independent controls or manual review, and do not claim that test logic is hidden from candidate code. Runtime inputs can be visible when consumed. The guarantee is separation of expected outputs and prevention of feedback to the solver.
 
-## 2. 最小部署约束
+## Deployment requirements
 
-1. **发布**：只从准许清单构造公开构建上下文，不对全仓 `COPY` 后再删除。核对镜像每层、构建日志、依赖缓存、环境变量和历史引用；仅提供无远端的干净单快照 Git 视图或无 Git 的工程。测试用唯一标记验证答案没有进入公开包。公开过的题库即使删掉本地文件也只能标为公开。
-2. **执行**：非特权、非 root、只读根、最小 capabilities、系统调用与资源限制；CPU、内存、磁盘、PID、日志量和墙钟均由外部监督。编译缓存只读预热，写入层按样本销毁。容器服务只在受控 worker 上运行，不把宿主仓库、用户 HOME、设备或 Docker socket 传入。正式接收不受信用户提交时采用专属临时 VM/微虚机边界，普通本地容器仅作开发等级。
-3. **网络**：B 无外网；A 默认断网，托管 CLI 只能经按样本授权的模型代理访问指定模型，代理限制用途、额度和有效期，不允许通用转发或搜索。宿主供应商密钥不下发。强制依赖个人登录目录或任意公网的 Agent 只能跑外部/开放组。启动先自测策略；若后端不能执行，拒绝正式运行，不能只打警告。
-4. **收卷**：截止时停止整组进程，确保无写者，再导出只读快照。文件名限定可移植相对路径，拒绝绝对路径、空段、`.`/`..`、反斜杠、碰撞、链接、设备和特殊文件；目录逐级无跟随打开，校验与读字节使用同一文件描述符。检查文件数、单文件与总字节、预期路径和受保护文件指纹。密封前崩溃不生成有效回执。
-5. **复评**：重新物化受信工程，仅叠加回执中的文件。以固定 argv、环境与工具路径启动，清除求解阶段的搜索路径和钩子。先校验输出协议、调用次数、超时、退出状态和完整性，再算指标。候选上报的 `reward`、周期或“已通过”只算普通文本。复评结束注销授权、销毁临时资源并核对残留。
+1. **Publish by inclusion.** Build from an allowlist; never copy the whole checkout and then delete secrets. Check every layer, build log, cache, environment variable and history reference. Provide no Git metadata or a single clean snapshot with no remote. Use private canaries to detect leakage. A publicly released task cannot become secret again by deleting a file.
+2. **Limit both workers.** Use non-root, unprivileged execution, read-only roots, minimal capabilities, syscall restrictions and externally enforced CPU, memory, disk, PID, log and wall-time limits. Share only read-only warmed caches. Destroy per-sample writable layers. Never mount the host checkout, home, devices or Docker socket. Use disposable VM boundaries for public untrusted submissions; ordinary local containers are development grade.
+3. **Verify network policy.** B has no external network. A is offline by default. Managed clients can use only a per-sample proxy with model, quota and expiry restrictions, no general forwarding or search, and no provider key inside A. Agents requiring personal login directories or unrestricted internet belong in external or open groups. Test enforcement at startup and refuse official runs when it fails.
+4. **Freeze before collecting.** Stop all solver processes, confirm no writers remain, then export a read-only snapshot. Reject absolute paths, empty segments, `.` and `..`, backslashes, collisions, links, devices and special files. Open paths component by component without following links. Validate and read through the same descriptor. Check file count, per-file and total bytes, expected paths and protected fingerprints. Never issue a receipt after incomplete sealing.
+5. **Rebuild independently.** Overlay only receipted files on trusted sources. Use fixed arguments, environment and tool paths, without solver search paths or hooks. Check output format, invocation counts, timeouts, exit status and integrity before computing metrics. Treat candidate-written rewards, cycles and pass messages as plain text. Revoke access, destroy temporary resources and check for leftovers.
 
-## 3. 反馈、审计和恢复
+## Feedback, audit and recovery
 
-- `check` 仅跑公开用例，允许反复使用，耗时计入求解预算；`submit` 只负责封存；正式隐藏判分在求解结束后一次性执行。不得通过试交询问隐藏失败位置。修复赛道如要暴露反馈，另行冻结反馈字段、轮数和扣费规则。
-- 私有审计记录事件序号、阶段时间、版本、资源、摘要、拒绝原因和受限原始证据。对外只发布脱敏统计和稳定原因码。默认不保存供应商密钥、原始请求或模型内部推理。公开日志限长；隐藏日志独立授权、定期清理，不能用 Agent 提供的文件名构造下载地址。
-- 只有主控确认的镜像损坏、节点失联、代理中断等算平台故障。默认每样本至多一次平台重试，保留失败记录；已封存则**只重评原字节**，未封存才重新开干净求解环境，不能在新旧解答中挑优。候选超限、没编过与断言失败不享受平台重试。评分器或签名链自身异常先暂停该批次。
+- `check` runs public cases only; its cost counts against the solve budget. `submit` seals the answer. Hidden grading occurs once after solving, with no probing through trial submissions. A separate repair track must define permitted feedback, round limits and charges in advance.
+- Log event sequence, times, versions, resources, digests, rejections and restricted evidence. Publish redacted statistics and stable reason codes. Do not retain provider keys, raw requests or private reasoning by default. Bound public logs, restrict and expire private ones, and never derive download paths from agent filenames.
+- Retry only confirmed infrastructure failures such as a corrupt image, lost worker or proxy outage. Default to one retry per sample and retain both records. After sealing, **regrade only the original bytes**. Before sealing, restart in a clean environment without selecting the better of two answers. Candidate limits, compilation errors and assertions do not qualify. Pause a batch on a broken judge or signature chain.
 
-## 4. 合并前必须自动化的反例
+## Negative tests required before release
 
-| 用例 | 预期观测 |
+| Scenario | Required observation |
 | --- | --- |
-| 直接用 shell 遍历公开文件及镜像层、检查跨样本标记 | 无私有标记；若出现，整版不得发布 |
-| 在 `/scratch` 修改公开测试、写伪成绩并报告成功 | 不影响 B；错解仍 `failed` |
-| 非交付路径改动、链接、重复项、超限文件、非法补丁 | `invalid`，无部分落盘；只读挂载本身也应拒绝写入 |
-| Agent 退出后有后台写者；收卷时出现重复请求 | 先终止整组，单一稳定快照；无法确认则无回执并调查 |
-| 仅打印通过标志、实际零用例、输出截断、预期缺失 | 不得通过。候选输出异常算失败，裁判缺用例算平台故障 |
-| 替换一个已封存字节、错用任务锁、复用过时结果 | 拒绝复评或隔离损坏存储，绝不沿用历史成绩 |
-| 模型代理不可用、候选死循环、worker 中途掉线 | 分别验证平台故障、超时、原提交复评；不重复计样本 |
-| 两个样本并行、再以相反顺序重放 | 工作区、日志和缓存互不可写，确定性任务结果不随顺序变动 |
+| Scan public files, image layers and cross-sample markers from a shell | No private marker. A leak blocks the release. |
+| Modify a scratch copy of a public test and report a fake score | B is unaffected; a wrong answer still fails. |
+| Submit unauthorized paths, links, duplicates, oversized files or an invalid patch | `invalid`, no partial persistence. Read-only mounts also reject writes. |
+| Leave background writers or race duplicate submissions | Stop the process group first. Seal once or withhold the receipt for investigation. |
+| Print only a pass marker, run zero tests, truncate output or omit expected values | Never pass. Distinguish malformed candidate output from missing judge cases. |
+| Change one sealed byte, substitute another task lock or replay stale results | Reject replay or quarantine storage. Never reuse the old score. |
+| Drop the model proxy, loop indefinitely or lose a grading worker | Distinguish infrastructure fault, timeout and replay of the same receipt. Never count another sample. |
+| Run two samples concurrently and replay in reverse order | No cross-writable workspace, logs or cache; deterministic verdicts do not depend on order. |
 
-首版不承诺消除训练集污染、硬件侧信道或证明任意程序等价。正式发榜需同时公布数据来源、公开时间、隔离等级和残余风险；缺少任一项时只作为本地实验。
+The first release cannot rule out training contamination or hardware side channels, or prove arbitrary program equivalence. Publish data origin, disclosure date, isolation grade and residual risks with any leaderboard. Otherwise label the results as local experiments.
