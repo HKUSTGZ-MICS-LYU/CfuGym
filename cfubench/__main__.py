@@ -174,12 +174,14 @@ def dispatch(args):
         platform_obj = None
         platform_info = None
         image_id = None
+        runtime_image = image
         if args.command == 'run':
             platform_obj = platform_snapshot.ensure_snapshot()
             platform_info = {'manifest_digest': platform_obj.digest}
             if image:
                 image_id = opencode.docker_image_digest(image, platform_digest=platform_obj.digest)
                 platform_info['image_digest'] = image_id
+                runtime_image = image_id
         scratch = '/scratch' if image else '/tmp'
         self_test = (
             f'Run `selftest --task {task.name} --hw-lang {task.hw_lang}` in the sandbox for a public '
@@ -193,7 +195,7 @@ def dispatch(args):
             return {'run_id': run_id, 'instruction': instruction, 'workspace': str(root / 'work')}
         print(f'OpenCode run: {run_id}', file=sys.stderr, flush=True)
         run_managed(root, instruction, args, cfg if args.llm_config else None,
-                    platform_repo=platform_obj.root, image=image)
+                    platform_repo=platform_obj.root, image=runtime_image)
     if args.command in ('run', 'submit'):
         if args.command == 'run' and (root / 'submission.json').exists():
             receipt = runs.replay(root)[1]

@@ -99,7 +99,8 @@ python3 -m cfubench run --task crc32 --hw-lang verilog --run-id image-demo \
 The image digest and platform manifest digest are recorded in `task.json` and
 `recipe.json`. At run start the CLI checks that the image's
 `cfubench.platform.manifest_digest` label matches the current platform
-snapshot. The Docker sandbox is read-only (`--read-only`), drops capabilities,
+snapshot and then executes the validated image by its immutable image ID.
+The Docker sandbox is read-only (`--read-only`), drops capabilities,
 disables new privileges, applies PID/memory/CPU limits and uses no network
 unless `--allow-network` is passed. The host OpenCode executable is bind-mounted
 read-only; the solver gets `/work`, per-run `/scratch` and `/home/agent`.

@@ -79,7 +79,7 @@ class PlatformImageTest(unittest.TestCase):
              mock.patch.object(opencode, "solve", side_effect=fake_solve):
             result = cli.dispatch(args)
         self.assertEqual(result["status"], "sealed")
-        self.assertEqual(seen["image"], "cfubench/solver:test")
+        self.assertEqual(seen["image"], "sha256:image-id")
         self.assertIn("Use /scratch for scratch files", seen["instruction"])
         self.assertIn("selftest --task crc32 --hw-lang verilog", seen["instruction"])
         root = self.base / "runs" / "image-wired"
