@@ -6,12 +6,14 @@ import json
 import os
 from pathlib import Path
 import shutil
+import subprocess
+import sys
 import tempfile
 import unittest
 from unittest import mock
 
 from agents.cfu_design_agent.runtime import source_visibility, tools
-from cfubench import __main__ as cli, embench, grading, opencode, runs
+from cfubench import __main__ as cli, broker, embench, grading, opencode, runs
 
 
 class PilotTest(unittest.TestCase):
@@ -153,6 +155,66 @@ class PilotTest(unittest.TestCase):
                 runs.run_dir(name)
         with self.assertRaises(ValueError):
             embench.Task('popcount-hamming', 'verilog', 'yosys')
+
+    def test_control_broker_check_then_submit_freezes_answer(self):
+        root = self.prepare()
+        with broker.ControlBroker(root) as control:
+            env = dict(os.environ, CFUBENCH_CONTROL_SOCK=str(control.socket_path))
+
+            def bench(*args):
+                return subprocess.run([sys.executable, str(control.client_path), *args],
+                                      env=env, text=True, capture_output=True, timeout=20)
+
+            result = bench("check")
+            self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+            self.assertIn("invalid", result.stdout)
+            self.assertFalse((root / "submission.json").exists())
+            self.edit(root)
+            result = bench("check")
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertIn("admitted", result.stdout)
+            self.assertFalse((root / "submission.json").exists())
+            self.assertTrue(list((root / "checks").glob("check_*.json")))
+            first = bench("submit")
+            self.assertEqual(first.returncode, 0, first.stdout + first.stderr)
+            sealed = json.loads((root / "submission.json").read_text())
+            self.assertIn(sealed["receipt"]["candidate_digest"], first.stdout)
+            # Later edits cannot replace an explicitly sealed answer.
+            (root / "work/src/crc_32.c").write_text("mutated after submit")
+            again = bench("submit")
+            self.assertEqual(again.returncode, 0, again.stdout + again.stderr)
+            self.assertEqual(json.loads((root / "submission.json").read_text()), sealed)
+            self.assertEqual(bench("check").returncode, 0)
+        self.assertIsNone(control.socket_path)
+
+    @unittest.skipUnless(shutil.which("bwrap"), "requires Linux bubblewrap")
+    def test_opencode_can_check_and_submit_in_sandbox(self):
+        binary = self.base / "fake-opencode-broker"
+        binary.write_text('''#!/bin/sh
+set -eu
+test "$6" = --model
+test "$7" = local/fake
+if bench check >/dev/null; then
+  echo "empty workspace unexpectedly admitted" >&2
+  exit 12
+fi
+echo '// edit' >> design/AgentCfuVerilog.v
+sed -i 's/UPDC32 (rand_beebs (), oldcrc32)/cfu_compute(rand_beebs(), oldcrc32)/' src/crc_32.c
+bench check >/dev/null
+bench submit >/dev/null
+echo '{"type":"finish"}'
+''')
+        binary.chmod(0o700)
+        args = cli.parser().parse_args([
+            "run", "--task", "crc32", "--run-id", "broker-wired", "--hw-lang", "verilog",
+            "--model", "local/fake", "--opencode-bin", str(binary),
+        ])
+        with mock.patch.dict(os.environ, FAKE_PRIVATE_TOKEN="forbidden"):
+            result = cli.dispatch(args)
+        self.assertEqual(result["status"], "sealed")
+        root = runs.run_dir("broker-wired")
+        self.assertTrue((root / "submission.json").exists())
+        self.assertTrue(list((root / "checks").glob("check_*.json")))
 
     def test_grade_concurrency_flags_map_to_worker_environment(self):
         base = ['grade', 'crc32', '--trusted-local']

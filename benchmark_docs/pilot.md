@@ -124,9 +124,42 @@ python3 -m cfubench run --agent opencode --model gateway/coding-model \
   --task crc32 --hw-lang amaranth --cost-backend vivado --run-id crc-oc
 ```
 
-Optional `--prompt-file FILE` appends your own UTF-8 instructions to the task. `--timeout` is the solve wall-clock budget in seconds. Omit `--run-id` for a fresh generated ID. A nonzero exit, JSON error event or timeout prevents automatic submission. A normal exit seals the files but awards no score.
+Optional `--prompt-file FILE` appends your own UTF-8 instructions to the task. `--timeout` is the solve wall-clock budget in seconds. Omit `--run-id` for a fresh generated ID. A nonzero exit, JSON error event or timeout prevents automatic exit-based sealing; an earlier explicit `bench submit` remains recorded and can still be graded. A normal exit seals the files but awards no score.
 
-The [adapter](../cfubench/opencode.py) runs a private OpenCode instance with an empty home and a restricted environment. Only the public work tree is mounted from the run; the repository, grader, credentials and prior runs are not mounted. The client sees system binaries, its own executable and its generated or supplied configuration. `--auto` applies inside this sandbox. Bubblewrap is mandatory; there is no host fallback. Network access is off by default. `--allow-network` shares the **entire host network**, including localhost, not just the gateway; this is required for the host proxy too. Use a dedicated worker with external egress controls. There are no per-run CPU, disk or memory quotas in this pilot. Do not use it for hostile multi-tenant jobs.
+The [adapter](../cfubench/opencode.py) runs a private OpenCode instance with an empty home and a restricted environment. Only the public work tree is mounted from the run; the repository, grader, credentials and prior runs are not mounted. The client sees system binaries, its own executable, its generated or supplied configuration, and the mounted `bench` control client/socket. `--auto` applies inside this sandbox. Bubblewrap is mandatory; there is no host fallback. Network access is off by default. `--allow-network` shares the **entire host network**, including localhost, not just the gateway; this is required for the host proxy too. Use a dedicated worker with external egress controls. There are no per-run CPU, disk or memory quotas in this pilot. Do not use it for hostile multi-tenant jobs.
+
+### Explicit `bench check` and `bench submit`
+
+Managed runs mount a tiny stdlib-only client at `/opt/cfubench/bench` and a
+host-side control socket at `/run/cfubench/control.sock`. The solver can use:
+
+```bash
+bench check    # static preflight of the current workspace
+bench submit   # freeze the current workspace as the final answer
+```
+
+`bench check` checks the current work tree with the same path allowlist,
+protected-file checks, verifier placeholder restoration, hardware-integrity
+checks, CFU-usage check and change requirement used by the host admission
+pass. It does not compile, simulate, measure cost, score or seal the answer.
+Each run has a limit of 20 checks. `admitted` means the static preflight
+passed; `invalid` gives a bounded, sanitized reason. Check reports are stored
+on the host under `checks/check_<id>.json`, outside the mounted work tree.
+
+`bench submit` atomically writes `submission.json` on the host. It succeeds
+even when a later static check would reject the design, so an invalid answer
+can still be recorded and graded as invalid. After that, later file edits or
+another `bench submit` cannot replace the receipt. The solver should exit
+after a successful submit. If it exits normally without calling `bench submit`,
+the host still collects and seals the current files. A process timeout or
+error before an explicit submit still prevents automatic sealing.
+
+Use the host commands separately for the remaining stages:
+
+```bash
+python3 -m cfubench check <run-id>   # validate a sealed submission (static)
+python3 -m cfubench grade <run-id> --trusted-local  # build/simulate/cost
+```
 
 ## Check and grade a sealed answer
 

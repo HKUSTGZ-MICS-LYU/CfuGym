@@ -10,7 +10,7 @@ import secrets
 import sys
 from uuid import uuid4
 
-from . import embench, llm_config, llm_proxy, opencode, runs
+from . import broker, embench, llm_config, llm_proxy, opencode, runs
 
 
 def parser():
@@ -65,7 +65,7 @@ def _write_private_json(path: Path, value: dict) -> None:
         handle.write('\n')
 
 
-def run_with_proxy(root: Path, instruction: str, args, cfg: dict) -> None:
+def run_with_proxy(root: Path, instruction: str, args, cfg: dict, control=None) -> None:
     """Run OpenCode against a loopback proxy that owns the upstream API key."""
     token = secrets.token_urlsafe(24)
     budget = llm_proxy.BudgetPolicy(max_llm_calls=args.max_llm_calls,
@@ -80,7 +80,9 @@ def run_with_proxy(root: Path, instruction: str, args, cfg: dict) -> None:
         try:
             opencode.solve(root, instruction, binary=args.opencode_bin,
                            model='cfubench/target', timeout=args.timeout,
-                           config=config_path, network=args.allow_network)
+                           config=config_path, network=args.allow_network,
+                           control_socket=control.socket_path if control else None,
+                           client_path=control.client_path if control else None)
         finally:
             runs.publish(root / 'llm_usage.json', {
                 'config': llm_config.describe(cfg, args.llm_config),
@@ -88,6 +90,17 @@ def run_with_proxy(root: Path, instruction: str, args, cfg: dict) -> None:
                 'budget': {'max_llm_calls': args.max_llm_calls,
                            'max_total_tokens': args.max_total_tokens},
             })
+
+
+def run_managed(root: Path, instruction: str, args, cfg=None) -> None:
+    """Run an agent with both the explicit check/submit endpoint and optional proxy."""
+    with broker.ControlBroker(root) as control:
+        if cfg is not None:
+            run_with_proxy(root, instruction, args, cfg, control=control)
+        else:
+            opencode.solve(root, instruction, binary=args.opencode_bin, model=args.model,
+                           timeout=args.timeout, config=args.config, network=args.allow_network,
+                           control_socket=control.socket_path, client_path=control.client_path)
 
 
 @contextmanager
@@ -156,13 +169,12 @@ def dispatch(args):
         if args.command == 'prepare':
             return {'run_id': run_id, 'instruction': instruction, 'workspace': str(root / 'work')}
         print(f'OpenCode run: {run_id}', file=sys.stderr, flush=True)
-        if args.llm_config:
-            run_with_proxy(root, instruction, args, cfg)
-        else:
-            opencode.solve(root, instruction, binary=args.opencode_bin, model=args.model,
-                           timeout=args.timeout, config=args.config, network=args.allow_network)
+        run_managed(root, instruction, args, cfg if args.llm_config else None)
     if args.command in ('run', 'submit'):
-        receipt = runs.seal(root)
+        if args.command == 'run' and (root / 'submission.json').exists():
+            receipt = runs.replay(root)[1]
+        else:
+            receipt = runs.seal(root)
         return {'run_id': run_id, 'status': 'sealed', 'candidate_digest': receipt['candidate_digest']}
     from . import grading
     with grade_environment(args):

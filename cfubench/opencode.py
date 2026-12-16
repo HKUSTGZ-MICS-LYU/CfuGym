@@ -9,14 +9,14 @@ import time
 from . import runs
 
 
-def sandbox(work, binary, *, network=False, config=None):
+def sandbox(work, binary, *, network=False, config=None, control_socket=None, client_path=None):
     executable = shutil.which(binary)
     if not executable or not Path(executable).is_file() or not shutil.which('bwrap'):
         raise ValueError('OpenCode and bubblewrap (bwrap) are required; no unsandboxed fallback')
     argv = [shutil.which('bwrap'), '--die-with-parent', '--new-session', '--unshare-all',
             '--cap-drop', 'ALL', '--proc', '/proc', '--dev', '/dev', '--tmpfs', '/tmp',
             '--dir', '/home/agent', '--setenv', 'HOME', '/home/agent',
-            '--setenv', 'PATH', '/usr/local/bin:/usr/bin:/bin',
+            '--setenv', 'PATH', '/opt/cfubench:/usr/local/bin:/usr/bin:/bin',
             '--setenv', 'OPENCODE_DISABLE_AUTOUPDATE', 'true',
             '--setenv', 'OPENCODE_DISABLE_MODELS_FETCH', 'true']
     for path in ('/usr', '/bin', '/lib', '/lib64', '/etc/ssl/certs', '/etc/hosts',
@@ -30,12 +30,25 @@ def sandbox(work, binary, *, network=False, config=None):
             raise ValueError('expected a dedicated OpenCode config file')
         argv += ['--ro-bind', str(config.resolve()), '/config/opencode.json',
                  '--setenv', 'OPENCODE_CONFIG', '/config/opencode.json']
+    if control_socket:
+        source = Path(control_socket)
+        if not source.is_socket():
+            raise ValueError('control socket does not exist')
+        if client_path is None or not Path(client_path).is_file():
+            raise ValueError('bench client script is missing')
+        argv += ['--dir', '/run/cfubench', '--dir', '/opt/cfubench',
+                 '--bind', str(source.resolve()),
+                 '/run/cfubench/control.sock',
+                 '--setenv', 'CFUBENCH_CONTROL_SOCK', '/run/cfubench/control.sock',
+                 '--ro-bind', str(Path(client_path).resolve()), '/opt/cfubench/bench']
     return argv + ['--ro-bind', str(Path(executable).resolve()), '/opt/opencode',
                    '--bind', str(work.resolve()), '/work', '--chdir', '/work', '--', '/opt/opencode']
 
 
-def solve(root, instruction, *, binary, model, timeout, network, config):
-    command = sandbox(root / 'work', binary, network=network, config=config)
+def solve(root, instruction, *, binary, model, timeout, network, config,
+          control_socket=None, client_path=None):
+    command = sandbox(root / 'work', binary, network=network, config=config,
+                      control_socket=control_socket, client_path=client_path)
     argv = command + ['run', '--standalone', '--format', 'json', '--auto', '--model', model, instruction]
     start = time.monotonic()
     status = 'agent_error'

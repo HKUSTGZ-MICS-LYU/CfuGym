@@ -127,6 +127,31 @@ def evaluate(state):
     return {'status': 'passed', 'gates': state['gates']}
 
 
+def _check_state(task, evaluation, sources):
+    state = prepare_state(task, evaluation)
+    pending = admit(state, sources)
+    for name, text in pending.items():
+        path = ROOT / name
+        if path.is_symlink() or not path.is_file() or path.read_bytes() != text.encode():
+            raise InvalidSubmission('candidate changed during evaluation')
+    return state, pending
+
+
+def check_sources(task, evaluation, sources):
+    """Static admission check used by the in-sandbox preflight endpoint."""
+    report = {'evaluation_id': evaluation, 'task': task.name,
+              'cost_backend': task.cost_backend, 'hw_lang': task.hw_lang,
+              'trust': 'local-development'}
+    try:
+        _check_state(task, evaluation, sources)
+        report['status'] = 'admitted'
+    except InvalidSubmission as exc:
+        report.update(status='invalid', reason=str(exc))
+    except (RuntimeError, ValueError, OSError) as exc:
+        report.update(status='infra_error', reason=str(exc))
+    return report
+
+
 def grade(root, *, execute=False):
     task, receipt, sources = runs.replay(root)
     evaluation = 'bench_' + uuid4().hex
@@ -138,8 +163,7 @@ def grade(root, *, execute=False):
             report['sim_protocol'] = isolated_sim.protocol()
             if task.cost_backend == 'vivado':
                 report['vivado_slots'] = resource_slots.vivado_slots()
-        state = prepare_state(task, evaluation)
-        pending = admit(state, sources)
+        state, pending = _check_state(task, evaluation, sources)
         report.update(evaluate(state) if execute else {'status': 'admitted'})
         for name, text in pending.items():
             path = ROOT / name

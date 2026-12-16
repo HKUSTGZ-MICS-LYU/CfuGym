@@ -139,16 +139,29 @@ def _receipt(root, record, candidate):
             'candidate_digest': fingerprint(files), 'files': files}
 
 
-def seal(root):
-    _, record, originals, references = _load(root)
-    recipe = json.loads((root / 'recipe.json').read_text())
-    if recipe['agent'] and json.loads((root / 'agent.json').read_text())['status'] != 'completed':
-        raise ValueError('agent did not finish successfully')
+def _work_candidate(root, originals, references):
     fixed = suite.public_view(references)
     tree = _read_tree(root / 'work', {**originals, **fixed})
     if any(tree[k] != v for k, v in fixed.items()):
         raise ValueError('protected input changed')
-    candidate = {k: tree[k] for k in originals}
+    return {k: tree[k] for k in originals}
+
+
+def preview(root):
+    """Validate the live workspace and return its frozen view without sealing."""
+    task, record, originals, references = _load(root)
+    candidate = _work_candidate(root, originals, references)
+    receipt = _receipt(root, record, candidate)
+    return task, receipt, _validate(originals, candidate)
+
+
+def seal(root, *, require_agent=True):
+    _, record, originals, references = _load(root)
+    recipe = json.loads((root / 'recipe.json').read_text())
+    if (require_agent and recipe['agent']
+            and json.loads((root / 'agent.json').read_text())['status'] != 'completed'):
+        raise ValueError('agent did not finish successfully')
+    candidate = _work_candidate(root, originals, references)
     _validate(originals, candidate)
     receipt = _receipt(root, record, candidate)
     path = root / 'submission.json'

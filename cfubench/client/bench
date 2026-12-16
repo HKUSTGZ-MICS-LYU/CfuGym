@@ -1,0 +1,64 @@
+#!/usr/bin/env python3
+"""Tiny solver-side client for the host control socket (stdlib only)."""
+
+import argparse
+import json
+import os
+import socket
+import sys
+
+
+def request(payload):
+    path = os.environ.get("CFUBENCH_CONTROL_SOCK", "/run/cfubench/control.sock")
+    try:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
+            sock.settimeout(60)
+            sock.connect(path)
+            sock.sendall((json.dumps(payload) + "\n").encode("utf-8"))
+            sock.shutdown(socket.SHUT_WR)
+            chunks = []
+            total = 0
+            while True:
+                chunk = sock.recv(65536)
+                if not chunk:
+                    break
+                total += len(chunk)
+                if total > 1024 * 1024:
+                    raise ValueError("response too large")
+                chunks.append(chunk)
+    except OSError as exc:
+        print(f"bench: control endpoint unavailable: {exc}", file=sys.stderr)
+        return None
+    try:
+        return json.loads(b"".join(chunks).decode("utf-8"))
+    except (ValueError, UnicodeError) as exc:
+        print(f"bench: invalid response: {exc}", file=sys.stderr)
+        return None
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(prog="bench")
+    sub = parser.add_subparsers(dest="command", required=True)
+    sub.add_parser("check", help="static preflight of the current submission")
+    submit = sub.add_parser("submit", help="seal the current submission as final")
+    for command in (sub.choices["check"], submit):
+        command.add_argument("--json", action="store_true", help="print the raw response")
+    args = parser.parse_args(argv)
+    response = request({"action": args.command})
+    if response is None:
+        return 2
+    if args.json:
+        print(json.dumps(response, ensure_ascii=False, indent=2))
+    else:
+        print(f"status: {response.get('status', 'unknown')}")
+        if response.get("candidate_digest"):
+            print(f"candidate_digest: {response['candidate_digest']}")
+        if response.get("reason"):
+            print(f"reason: {response['reason']}")
+        if response.get("message"):
+            print(response["message"])
+    return int(response.get("exit_code", 0 if response.get("ok") else 1))
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

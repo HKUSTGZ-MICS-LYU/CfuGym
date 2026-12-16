@@ -82,7 +82,10 @@ class Task:
                 f'The cold single-call speedup target is {gates.MIN_EMBENCH_SPEEDUP_X100 / 100:.2f}x; '
                 f'the cost backend is {self.cost_backend}, with a {self.max_yosys_cells} generic-cell limit. '
                 f'Target frequency: {self.target_frequency_mhz:g} MHz. Edit only these files: '
-                + ', '.join(sorted(paths)) + '. Use /tmp for scratch files. Finish by exiting; no Git commit or report required.')
+                + ', '.join(sorted(paths)) + '. Use /tmp for scratch files. '
+                '`bench check` performs a static preflight of the current files without compiling or sealing them; '
+                '`bench submit` seals your final answer, after which you should exit. '
+                'A normal exit also seals the current files if you did not submit explicitly; no Git commit or report is required.')
 
 
 def public_view(files):
