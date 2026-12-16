@@ -162,15 +162,19 @@ closed stdin by default and CI/server-autostart/supershell properties suitable f
 noninteractive commands. The optional experiment PATH shim remains compatible;
 manual sbt invocations outside the agent do not acquire the workspace lock.
 
-With `CFU_ISOLATED_SIM=1`, each MiCoSocSim is compiled and its classpath is
-snapshotted while holding this workspace lock, then the lock is released and a
-private JVM runs in a temporary workspace with a bounded watchdog. `CFU_SIM_SLOTS`
-(default 2) and `CFU_SIM_WALL_SECONDS` (default 900) control the separate
-simulator pool; waiting for a slot or the sbt lock is reported as an environment
-failure. The experiment harness records the simulator protocol and refuses to
-resume an older schedule after these settings change; use a new `--exp-id`.
-This mode is opt-in for the reference solver and on by default in the cfubench
-pilot replay.
+The solver CLI enables isolated simulation by default. Each MiCoSocSim is
+compiled and its classpath is snapshotted while holding this workspace lock,
+then the lock is released and a private JVM runs in a temporary workspace with
+a bounded watchdog. Use `--no-isolated-sim` to restore the legacy in-lock
+simulation, `--isolated-sim` to force it on, `--sim-slots` (default 2) and
+`--sim-wall-seconds` (default 900) to tune the separate simulator pool, and
+`--vivado-slots` to set the independent Vivado pool. The equivalent
+`CFU_ISOLATED_SIM`, `CFU_SIM_SLOTS`, `CFU_SIM_WALL_SECONDS` and
+`CFU_VIVADO_SLOTS` environment variables remain supported; an explicit CLI
+flag takes precedence. Waiting for a slot or the sbt lock is reported as an
+environment failure. The experiment harness records the simulator protocol and
+refuses to resume an older schedule after these settings change; use a new
+`--exp-id`.
 
 ### Benchmark verifier visibility
 

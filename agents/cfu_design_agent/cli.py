@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+from contextlib import contextmanager
 import os
 from pathlib import Path
 import sys
@@ -183,6 +184,15 @@ def build_parser() -> argparse.ArgumentParser:
         "cannot be combined with an explicit --conformance-mode dev/gate.",
     )
     parser.add_argument("--skip-sim", action="store_true", help="Skip SBT generation/simulation.")
+    parser.add_argument("--isolated-sim", action=argparse.BooleanOptionalAction, default=None,
+                        help="Build under the sbt workspace lock, snapshot the classpath, and run "
+                             "MiCoSocSim in a separate JVM (default: on unless CFU_ISOLATED_SIM=0).")
+    parser.add_argument("--sim-slots", type=int, default=None,
+                        help="Concurrent isolated simulator slots per checkout (1..16).")
+    parser.add_argument("--sim-wall-seconds", type=int, default=None,
+                        help="Wall-clock watchdog for the isolated simulation JVM.")
+    parser.add_argument("--vivado-slots", type=int, default=None,
+                        help="Concurrent Vivado slots per checkout (1..16).")
     parser.add_argument("--skip-yosys", action="store_true", help="Skip Yosys cost estimation (Yosys backend only).")
     parser.add_argument("--skip-cost", action="store_true", help="Skip the selected EDA cost backend.")
     parser.add_argument("--cost-backend", choices=("yosys", "vivado"), default="yosys",
@@ -355,8 +365,57 @@ def _run_profile_only(state: CfuDesignState) -> int:
     return 0 if ok else 1
 
 
+@contextmanager
+def _execution_environment(args: argparse.Namespace):
+    """Explicit CLI controls with the legacy environment variables still supported."""
+    raw = os.environ.get("CFU_ISOLATED_SIM")
+    if raw is None or not raw.strip():
+        env_enabled = True
+    else:
+        value = raw.strip().lower()
+        if value in ("1", "true", "on", "yes"):
+            env_enabled = True
+        elif value in ("0", "false", "off", "no"):
+            env_enabled = False
+        else:
+            raise SystemExit("CFU_ISOLATED_SIM must be 0 or 1")
+    enabled = env_enabled if args.isolated_sim is None else args.isolated_sim
+    for value, name in ((args.sim_slots, "--sim-slots"),
+                        (args.sim_wall_seconds, "--sim-wall-seconds")):
+        if value is not None and not enabled:
+            raise SystemExit(f"{name} requires isolated simulation")
+    if args.sim_slots is not None and not 1 <= args.sim_slots <= 16:
+        raise SystemExit("--sim-slots must be between 1 and 16")
+    if args.sim_wall_seconds is not None and args.sim_wall_seconds < 1:
+        raise SystemExit("--sim-wall-seconds must be positive")
+    if args.vivado_slots is not None and not 1 <= args.vivado_slots <= 16:
+        raise SystemExit("--vivado-slots must be between 1 and 16")
+    updates = {"CFU_ISOLATED_SIM": "1" if enabled else "0"}
+    if args.sim_slots is not None:
+        updates["CFU_SIM_SLOTS"] = str(args.sim_slots)
+    if args.sim_wall_seconds is not None:
+        updates["CFU_SIM_WALL_SECONDS"] = str(args.sim_wall_seconds)
+    if args.vivado_slots is not None:
+        updates["CFU_VIVADO_SLOTS"] = str(args.vivado_slots)
+    previous = {key: os.environ.get(key) for key in updates}
+    os.environ.update(updates)
+    try:
+        yield
+    finally:
+        for key, value in previous.items():
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value
+
+
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
+    with _execution_environment(args):
+        return _run(args, argv)
+
+
+def _run(args: argparse.Namespace, argv: list[str] | None = None) -> int:
     workdir = Path(args.workdir).resolve()
 
     if args.test_api:

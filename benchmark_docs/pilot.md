@@ -157,7 +157,9 @@ changes. The watchdog covers the isolated JVM.
 `grade` enables this mode by default. Control it with `--no-isolated-sim`,
 `--sim-slots N` (default 2), and `--sim-wall-seconds N` (default 900), or with
 the shared `CFU_ISOLATED_SIM`, `CFU_SIM_SLOTS`, and `CFU_SIM_WALL_SECONDS`
-variables. Waiting for the sbt lock or a simulator slot is reported as an
+variables. The legacy solver CLI also enables isolated simulation by default
+and exposes the same `--isolated-sim` / `--no-isolated-sim`, `--sim-slots`,
+`--sim-wall-seconds` and `--vivado-slots` options. Waiting for the sbt lock or a simulator slot is reported as an
 infrastructure failure, not a candidate failure. The existing experiment
 harness records the simulator protocol and refuses to resume an experiment
 after these settings change; use a new `--exp-id` for a new protocol.

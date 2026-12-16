@@ -10,6 +10,7 @@ import unittest
 from unittest.mock import patch
 
 from agents.cfu_design_agent.runtime import dependencies, isolated_sim as sim, observations, resource_slots, sbt_guard, tools
+from agents.cfu_design_agent import cli as agent_cli
 from agents.experiments.harness import experiment
 
 
@@ -167,3 +168,27 @@ class IsolatedSimTest(unittest.TestCase):
         with patch.dict(os.environ, CFU_VIVADO_SLOTS='0'):
             with self.assertRaises(OSError):
                 resource_slots.vivado_slots()
+
+    def test_legacy_cli_explicit_isolated_simulation_controls(self):
+        def args(extra):
+            return agent_cli.build_parser().parse_args(["--task", "x", *extra])
+
+        with patch.dict(os.environ, {}, clear=True):
+            with agent_cli._execution_environment(args([])):
+                self.assertEqual(os.environ["CFU_ISOLATED_SIM"], "1")
+            self.assertNotIn("CFU_ISOLATED_SIM", os.environ)
+            with agent_cli._execution_environment(args(["--no-isolated-sim"])):
+                self.assertEqual(os.environ["CFU_ISOLATED_SIM"], "0")
+            with agent_cli._execution_environment(args([
+                    "--sim-slots", "3", "--sim-wall-seconds", "90", "--vivado-slots", "2"])):
+                self.assertEqual((os.environ["CFU_ISOLATED_SIM"], os.environ["CFU_SIM_SLOTS"],
+                                  os.environ["CFU_SIM_WALL_SECONDS"], os.environ["CFU_VIVADO_SLOTS"]),
+                                 ("1", "3", "90", "2"))
+            with self.assertRaises(SystemExit):
+                with agent_cli._execution_environment(args(["--no-isolated-sim", "--sim-slots", "2"])):
+                    pass
+        with patch.dict(os.environ, {"CFU_ISOLATED_SIM": "0"}):
+            with agent_cli._execution_environment(args([])):
+                self.assertEqual(os.environ["CFU_ISOLATED_SIM"], "0")
+            with agent_cli._execution_environment(args(["--isolated-sim"])):
+                self.assertEqual(os.environ["CFU_ISOLATED_SIM"], "1")
