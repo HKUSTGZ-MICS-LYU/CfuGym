@@ -154,6 +154,23 @@ class PilotTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             embench.Task('popcount-hamming', 'verilog', 'yosys')
 
+    def test_grade_concurrency_flags_map_to_worker_environment(self):
+        base = ['grade', 'crc32', '--trusted-local']
+        with mock.patch.dict(os.environ, CFU_SIM_SLOTS='7', CFU_VIVADO_SLOTS='4'):
+            with cli.grade_environment(cli.parser().parse_args(base)):
+                self.assertEqual(os.environ['CFU_ISOLATED_SIM'], '1')
+                self.assertEqual(os.environ['CFU_SIM_SLOTS'], '7')
+                self.assertEqual(os.environ['CFU_VIVADO_SLOTS'], '4')
+            with cli.grade_environment(cli.parser().parse_args(
+                    base + ['--sim-slots', '3', '--sim-wall-seconds', '90', '--vivado-slots', '2'])):
+                self.assertEqual((os.environ['CFU_SIM_SLOTS'], os.environ['CFU_SIM_WALL_SECONDS'],
+                                  os.environ['CFU_VIVADO_SLOTS']), ('3', '90', '2'))
+            self.assertEqual(os.environ['CFU_SIM_SLOTS'], '7')
+            with self.assertRaisesRegex(ValueError, 'isolated simulation'):
+                with cli.grade_environment(cli.parser().parse_args(
+                        base + ['--no-isolated-sim', '--sim-slots', '2'])):
+                    pass
+
     @unittest.skipUnless(shutil.which('bwrap'), 'requires Linux bubblewrap')
     def test_isolated_opencode_stub(self):
         binary = self.base / 'fake-opencode'

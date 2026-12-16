@@ -48,7 +48,57 @@ python3 -m cfubench submit crc-demo
 
 ## Option B: run OpenCode
 
-Use an operator-controlled, quota-limited model gateway. Create a **dedicated, solver-visible** JSON configuration outside the repository. For example, if your gateway provides an OpenAI-compatible endpoint on the host:
+### Original-style API-key config (host proxy)
+
+Reuse the `agents/llm_configs/*.json` schema from the reference project. Files in
+`agents/llm_configs/` other than its README and `.gitignore` are ignored by Git,
+so a local file there is not committed. The key stays on the host:
+
+```json
+{
+  "name": "local",
+  "model": "deepseek-chat",
+  "base_url": "https://api.deepseek.com/v1",
+  "api_key_env": "DEEPSEEK_API_KEY",
+  "api_mode": "chat",
+  "temperature": 0,
+  "timeout": 120
+}
+```
+
+Use `api_key_env` with an exported environment variable. Inline `"api_key"` is
+also accepted for local-only files. Key precedence matches the original loader:
+inline `api_key`, then `api_key_env`, then `OPENAI_API_KEY`; `base_url` falls
+back to `OPENAI_BASE_URL`, and `model` to `CFU_AGENT_MODEL`. For an
+environment-only config, use `--llm-config default` with those variables set.
+Do not commit a config containing a key or paste one into a report.
+
+Run with **`--allow-network`** because the sandbox reaches the host proxy only
+through the host network namespace:
+
+```bash
+export DEEPSEEK_API_KEY='sk-...'
+python3 -m cfubench run --agent opencode --llm-config local \
+  --allow-network --timeout 1800 \
+  --task crc32 --hw-lang amaranth --cost-backend vivado --run-id crc-oc
+```
+
+`--llm-config` accepts a name under `agents/llm_configs/` or a host JSON path.
+It cannot be combined with `--config` or `--model`. The CLI starts a loopback
+proxy, mounts only a generated OpenCode provider config containing a random
+local token and `http://127.0.0.1:<port>/v1`, and never mounts the original
+config or upstream key. The proxy locks the upstream model, discards the
+client's credential, injects the upstream key on the host, and rejects requests
+without the per-run token. Optional `--max-llm-calls` and `--max-total-tokens`
+limit proxy usage; `0` means unlimited. Host-side call/token totals are written
+to `llm_usage.json` even when the solver fails or times out. The secret-free
+recipe records the model, endpoint host and whether a key was configured.
+
+### Direct OpenCode config (no host key)
+
+If your provider has a solver-safe local configuration or a placeholder key
+accepted by a gateway you control, supply a **dedicated, solver-visible** JSON
+configuration outside the repository. The solver can read everything in it.
 
 ```json
 {
@@ -64,7 +114,7 @@ Use an operator-controlled, quota-limited model gateway. Create a **dedicated, s
 }
 ```
 
-Replace the example endpoint and model ID. A placeholder works only if your gateway authenticates upstream on its own. Never mount a personal login directory or put a reusable secret in this file. The solver can read its contents. The following **can incur model costs**:
+Replace the example endpoint and model ID. A placeholder works only if your gateway authenticates upstream on its own. Never mount a personal login directory or put a reusable secret in this file. The following **can incur model costs**:
 
 ```bash
 python3 -m cfubench run --agent opencode --model gateway/coding-model \
@@ -74,7 +124,7 @@ python3 -m cfubench run --agent opencode --model gateway/coding-model \
 
 Optional `--prompt-file FILE` appends your own UTF-8 instructions to the task. `--timeout` is the solve wall-clock budget in seconds. Omit `--run-id` for a fresh generated ID. A nonzero exit, JSON error event or timeout prevents automatic submission. A normal exit seals the files but awards no score.
 
-The [adapter](../cfubench/opencode.py) runs a private OpenCode instance with an empty home and a restricted environment. Only the public work tree is mounted from the run; the repository, grader, credentials and prior runs are not mounted. The client sees system binaries, its own executable and any supplied configuration. `--auto` applies inside this sandbox. Bubblewrap is mandatory; there is no host fallback. Network access is off by default. `--allow-network` shares the **entire host network**, including localhost, not just the gateway. Use a dedicated worker with external egress controls. There are no per-run CPU, disk or memory quotas in this pilot. Do not use it for hostile multi-tenant jobs.
+The [adapter](../cfubench/opencode.py) runs a private OpenCode instance with an empty home and a restricted environment. Only the public work tree is mounted from the run; the repository, grader, credentials and prior runs are not mounted. The client sees system binaries, its own executable and its generated or supplied configuration. `--auto` applies inside this sandbox. Bubblewrap is mandatory; there is no host fallback. Network access is off by default. `--allow-network` shares the **entire host network**, including localhost, not just the gateway; this is required for the host proxy too. Use a dedicated worker with external egress controls. There are no per-run CPU, disk or memory quotas in this pilot. Do not use it for hostile multi-tenant jobs.
 
 ## Check and grade a sealed answer
 
@@ -92,10 +142,44 @@ The [grader](../cfubench/grading.py) runs an uninstrumented reference build and 
 - **Yosys:** standalone `AgentCfu` generic mapped cells, default `--max-yosys-cells 100000`.
 - **Vivado:** mandatory standalone Yosys precheck, then the frozen SoC RTL and ROM files for Vivado PPA. Defaults: `--fpga-part xcau25p-ffvb676-2-e`, `--target-frequency-mhz 100`, `--vivado-threads 4`, `--eda-timeout 3600`. See [Vivado evidence](../docs/cfu_agent_vivado_ppa.md). Set options at `prepare` or `run`, not during replay.
 
+### Sbt, simulation and Vivado concurrency
+
+The grading path reuses the `sbt_guard` workspace lock and the original
+`CFU_ISOLATED_SIM` implementation. With isolated simulation enabled, all sbt
+commands that compile or elaborate share the workspace lock, an isolated
+`MiCoSocSim` acquires a simulator slot, exports and snapshots the compiled
+classpath, releases the sbt workspace lock, and then runs its own JVM in a
+private temporary workspace. The Scala build lock is held only for compilation
+and snapshot export, not while the simulator JVM runs, so another build can
+start while that JVM executes. A running JVM cannot observe later compilation
+changes. The watchdog covers the isolated JVM.
+
+`grade` enables this mode by default. Control it with `--no-isolated-sim`,
+`--sim-slots N` (default 2), and `--sim-wall-seconds N` (default 900), or with
+the shared `CFU_ISOLATED_SIM`, `CFU_SIM_SLOTS`, and `CFU_SIM_WALL_SECONDS`
+variables. Waiting for the sbt lock or a simulator slot is reported as an
+infrastructure failure, not a candidate failure. The existing experiment
+harness records the simulator protocol and refuses to resume an experiment
+after these settings change; use a new `--exp-id` for a new protocol.
+
+Vivado has a separate per-checkout slot pool and does not hold the sbt lock
+while waiting for a slot. Set `--vivado-slots N` (default 1, shared through
+`CFU_VIVADO_SLOTS`) to control concurrent Vivado runs. For the full grade
+command these options are supplied on the replay, for example:
+
+```bash
+python3 -m cfubench grade crc-oc --trusted-local \
+  --sim-slots 2 --sim-wall-seconds 900 --vivado-slots 1
+```
+
+Vivado's own `--vivado-threads` setting is independent of the slot count.
+Slots bound simultaneous Vivado processes sharing the checkout; threads bound
+each process. Slot-queue exhaustion is also an infrastructure error.
+
 ## Evidence and limits
 
 `agents/generated/cfubench/<run-id>/` contains `task.json`, `recipe.json`, `work/`, and, after sealing, `submission.json` with source text and hashes. Managed runs also have private `events.jsonl`, `stderr.log` and `agent.json`. Treat logs as sensitive. Each check or grade writes a new `bench_<uuid>.json`; inspect `gates.sim`, `gates.cost` and the matching `agents/generated/runs/bench_<uuid>/` artifacts. CLI exit codes: 0 for a successful operation, 1 for a recorded rejection/failure, 2 for command or input errors.
 
 Receipts detect content drift, not malicious rewriting by the host. They do not sign a full toolchain or release lock. Record repository/submodule revisions and tool versions separately. These public fixtures and in-process verifiers are **not a hidden leaderboard**. A dedicated isolated grader, signed releases, cross-agent batch scheduling and external observation remain [future work](06-migration.md).
 
-Offline regression: `python3 -m unittest agents.tests.test_benchmark_pilot` in the development environment. It uses a fake CLI, no live model and no synthesis. The Bubblewrap test requires a working Linux user namespace.
+Offline regression: `python3 -m unittest agents.tests.test_benchmark_pilot agents.tests.test_benchmark_llm agents.tests.test_isolated_sim` in the development environment. It uses fake CLI and proxy fixtures, no live model and no synthesis. The Bubblewrap tests require a working Linux user namespace.

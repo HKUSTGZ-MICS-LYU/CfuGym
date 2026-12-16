@@ -11,6 +11,8 @@ python3 -m cfubench prepare --task crc32 --hw-lang verilog --cost-backend yosys
 
 These commands require PyYAML, the pinned Embench checkout and `sw/embench`, but no model or EDA tools. The [pilot guide](benchmark_docs/pilot.md) covers dependencies, network access, submission and replay.
 
+OpenCode can use the original-style `agents/llm_configs/*.json` schema with an `api_key` or `api_key_env`: pass `--llm-config NAME` and let the [host-side proxy](benchmark_docs/pilot.md#original-style-api-key-config-host-proxy) hold the upstream secret.
+
 ## Start here
 
 | Goal | Read |
@@ -19,7 +21,7 @@ These commands require PyYAML, the pinned Embench checkout and `sw/embench`, but
 | Reuse checks without starting a model | [CFU modules](agents/README.md) |
 | Understand the proposed benchmark | [Design overview](benchmark_docs/README.md) · [Worked submission](benchmark_docs/02-contracts.md) · [CFU scoring](benchmark_docs/05-cfu.md) |
 | Reproduce earlier experiments | [Reference solver](agents/LEGACY.md) · [Experiment matrix](docs/agent_pass_at_k_experiment_matrix.md) |
-| Find an old script or research note | [Shell presets](scripts/README.md) · [Hardware tools](tools/README.md) · [Documentation index](docs/README.md) |
+| Find an old script or research note | [Shell presets](scripts/README.md) · [Documentation index](docs/README.md) |
 
 ## One-minute offline check
 
@@ -56,6 +58,6 @@ demo True
 
 ## Hardware development
 
-Inspect `git submodule status` before initializing hardware dependencies. Check each submodule for local changes first. Hardware builds require a JDK, sbt, SpinalHDL and the appropriate RISC-V toolchain. See the [validation guide](skills/cfu-designer/references/validation-flow.md), [MiCo integration](README_MICO.md), [BNRV SoC](README_BNRV_SoC.md) and [CFU design templates](skills/cfu-designer/SKILL.md).
+Inspect `git submodule status` before initializing hardware dependencies. Check each submodule for local changes first. Hardware builds require a JDK, sbt, SpinalHDL and the appropriate RISC-V toolchain. See the [validation guide](skills/cfu-designer/references/validation-flow.md), [CFU design templates](skills/cfu-designer/SKILL.md) and [documentation index](docs/README.md).
 
 [Contributor guidance](AGENTS.md) · [Upstream VexiiRiscv documentation](https://spinalhdl.github.io/VexiiRiscv-RTD/master/VexiiRiscv/Introduction/) · [License](LICENSE)

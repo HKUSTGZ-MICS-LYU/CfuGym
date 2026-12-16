@@ -4,7 +4,7 @@ from uuid import uuid4
 
 from agents.cfu_design_agent.benchmark import embench, embench_integrity
 from agents.cfu_design_agent.flow import outcome
-from agents.cfu_design_agent.runtime import commands, effects, stage_services, tools
+from agents.cfu_design_agent.runtime import commands, effects, isolated_sim, resource_slots, stage_services, tools
 from agents.cfu_design_agent.stages import profile
 from agents.cfu_design_agent.stages.implement import intrinsics
 from agents.cfu_design_agent.stages.verify import cost, soc, software
@@ -108,6 +108,10 @@ def evaluate(state):
                       ('sim', software.simulate), ('cost', cost.estimate_cost)]:
         update = step(state)
         state = outcome.merge_updates(state, update)
+        for result in update.get('validation_results', []) + update.get('cost_results', []):
+            if result.get('timeout_phase') in ('workspace_wait', 'slot_wait', 'vivado_slot_wait'):
+                return {'status': 'infra_error', 'stage': key, 'reason': result['timeout_phase'],
+                        'gates': state['gates']}
         gate = update.get('gates', {}).get(key, {})
         if (key == 'sim' and gate.get('terminal_reason') == 'speedup_floor' and
                 gate.get('performance_valid') and not gate.get('skipped') and not gate.get('cancelled')):
@@ -130,6 +134,10 @@ def grade(root, *, execute=False):
               'task_digest': receipt['task_digest'], 'cost_backend': task.cost_backend,
               'hw_lang': task.hw_lang, 'task': task.name, 'trust': 'local-development'}
     try:
+        if execute:
+            report['sim_protocol'] = isolated_sim.protocol()
+            if task.cost_backend == 'vivado':
+                report['vivado_slots'] = resource_slots.vivado_slots()
         state = prepare_state(task, evaluation)
         pending = admit(state, sources)
         report.update(evaluate(state) if execute else {'status': 'admitted'})

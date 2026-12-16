@@ -4,7 +4,7 @@
 
 ## Implementation order
 
-Keep the legacy CLI operational while the new one is built. P0 has started. The [local pilot](pilot.md) implements a narrow path through P1–P4: public workspaces, OpenCode, file receipts and local CFU replay. It does not complete these phases. The platform team can work on P1–P3 while hardware maintainers prepare P4 controls after the format is locked. P5 requires both P2 and P4.
+Keep the legacy CLI operational while the new one is built. P0 has started. The [local pilot](pilot.md) implements a narrow path through P1–P4: public workspaces, OpenCode with a host-side API-key proxy, file receipts, isolated simulator JVMs, a separate Vivado slot pool and local CFU replay. It does not complete these phases. The platform team can work on P1–P3 while hardware maintainers prepare P4 controls after the format is locked. P5 requires both P2 and P4.
 
 | Phase | Deliverables | Acceptance and fallback |
 | --- | --- | --- |
@@ -24,11 +24,11 @@ The original inventory used `9e7ed47b`. The last complete tree before the Englis
 
 | Scope | Decision and evidence |
 | --- | --- |
-| Completed: generated files and duplicate guides | Removed the tracked CPython 3.10 cache, not the [Yosys source](../skills/cfu-designer/scripts/yosys_cost_report.py). Consolidated [MiCo instructions](../README_MICO.md) and corrected v2 measurement documentation in the [solver manual](../agents/LEGACY.md) and [workload guide](../benchmarks/custom/README.md). |
+| Completed: generated files and duplicate guides | Removed the tracked CPython 3.10 cache, not the [Yosys source](../skills/cfu-designer/scripts/yosys_cost_report.py). Retired duplicate MiCo/BNRV guides and corrected v2 measurement documentation in the [solver manual](../agents/LEGACY.md) and [workload guide](../benchmarks/custom/README.md). |
 | Completed: solver boundary | [Fixed workflow and prompts](../agents/cfu_design_agent/legacy/) load on demand. [Declaration checks](../agents/cfu_design_agent/runtime/declaration.py) run independently. Old CLI and import paths remain. Replaced upstream LangGraph snapshots with official links. This is not yet independent CFU grading. |
 | Completed: documentation | English is the primary language for maintained material. Preserve original-language research notes in the [archive](../docs/archive/README.md). Five superseded proposals have a [replacement map](../docs/README.md#recovering-retired-material). |
 | Completed: launchers | Retired the hardcoded `exp.sh` with its [recipe](../agents/LEGACY.md#retired-experiment-shortcut) preserved. Removed the privileged desktop launcher. Moved six unique generation and simulation presets without changing arguments. Four documented root entry points remain. See the [shell inventory](../scripts/README.md). |
-| Completed: historical utilities | Retired four utilities tied to an external source tree or dated result batches. Keep five [hardware drivers](../tools/README.md) together: they depend on root-relative paths or sibling imports and are referenced by the validation guide. Do not include these drivers in the future core package. |
+| Completed: historical utilities | Retired project-specific hardware drivers after the English docs pass. See the [recovery instructions](../docs/README.md#recovering-retired-material) for the historical tree; do not include those drivers in the future core package. |
 | Pending: experiment launchers | Matrix, ablation, sweep and the ISA/conformance script share infrastructure but differ in defaults and historical behavior. Migrate scheduling once. Retire duplicate entry points only after read-only aggregation, argument mapping and one deprecation cycle. |
 | Pending: reporting | [Collection](../agents/experiments/harness/collection.py) has v1-specific notices; [reporting](../agents/experiments/harness/reporting.py) still contains v1 wording. Add separate legacy/v1/v2/unknown fixtures rather than rewriting archived data. |
 | Preserve: reference solver | Keep `flow`, `state`, `stages`, `ir`, transport and memory out of the future core installation. [Dispatch](../agents/cfu_design_agent/stages/implement/__init__.py) still uses separate hardware/software delivery and gate mode. Preserve public imports, mock targets and checkpoint readers. |

@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from .tools import design_workspace_paths
-from . import cost_budget, vivado
+from . import cost_budget, isolated_sim, vivado
 
 
 DOWNSTREAM = {
@@ -121,6 +121,10 @@ def input_fingerprints(state: dict[str, Any]) -> dict[str, str]:
     if "implementation_design_type" in state:
         measured = _hash({"measurement": measured,
                           "implementation_design_type": state["implementation_design_type"]})
+    protocol = isolated_sim.protocol()
+    if protocol:
+        checked = _hash({'checked': checked, 'sim_protocol': protocol})
+        measured = _hash({'measured': measured, 'sim_protocol': protocol})
     cost_input = measured
     if state.get("cost_backend") == "vivado":
         cost_input = _hash({"measurement": measured, "backend": "vivado",

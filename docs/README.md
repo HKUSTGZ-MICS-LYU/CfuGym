@@ -11,7 +11,7 @@ Start with the [project overview](../README.md) for current capabilities or the 
 
 ## Hardware and historical experiments
 
-See [hardware tools](../tools/README.md) for supported entry points and the [preset inventory](../scripts/README.md) for shell commands. The [archive](archive/README.md) keeps technical material worth reproducing. The separate `doc/litex/` tree contains upstream system build inputs, not just prose; it is outside this documentation cleanup.
+Project-specific hardware tools were retired with the historical tree; see [recovery instructions](#recovering-retired-material) and the [preset inventory](../scripts/README.md) for shell commands. The [archive](archive/README.md) keeps technical material worth reproducing. The separate `doc/litex/` tree contains upstream system build inputs, not just prose; it is outside this documentation cleanup.
 
 ## Recovering retired material
 
@@ -22,7 +22,7 @@ git show 2750038f:docs/benchmark_profile_fairness_plan.md
 archive=$(mktemp -d) && git archive 2750038f -- tools docs run_docker.sh | tar -xf - -C "$archive"
 ```
 
-This export is historical source, not a runnable environment. It includes the [retired tool list](../tools/README.md#retired-utilities) and the privileged desktop launcher. Do not run either against a working checkout by default.
+This export is historical source, not a runnable environment. It includes the retired tool tree and the privileged desktop launcher. Do not run either against a working checkout by default.
 
 | Retired proposal under `docs/` | Use instead |
 | --- | --- |

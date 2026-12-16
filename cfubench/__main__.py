@@ -1,12 +1,16 @@
 """python -m cfubench: local Embench co-design pilot."""
 
 import argparse
+from contextlib import contextmanager
+from dataclasses import asdict
 import json
+import os
 from pathlib import Path
+import secrets
 import sys
 from uuid import uuid4
 
-from . import embench, opencode, runs
+from . import embench, llm_config, llm_proxy, opencode, runs
 
 
 def parser():
@@ -29,8 +33,13 @@ def parser():
         if action == 'run':
             cmd.add_argument('--agent', choices=['opencode'], default='opencode')
             cmd.add_argument('--opencode-bin', default='opencode')
-            cmd.add_argument('--model', required=True, help='provider/model')
+            cmd.add_argument('--model', default=None, help='provider/model for a direct --config run')
             cmd.add_argument('--config', type=Path, help='dedicated solver-visible OpenCode JSON config')
+            cmd.add_argument('--llm-config', default=None,
+                             help='host-only original-style LLM config: name under agents/llm_configs or JSON path')
+            cmd.add_argument('--max-llm-calls', type=int, default=0, help='host proxy call limit (0 = unlimited)')
+            cmd.add_argument('--max-total-tokens', type=int, default=0,
+                             help='host proxy total-token limit (0 = unlimited)')
             cmd.add_argument('--allow-network', action='store_true', help='share host network (open track only)')
             cmd.add_argument('--timeout', type=int, default=1800, help='solve budget in seconds')
     for action, help_text in [('submit', 'seal a manually edited workspace'),
@@ -41,7 +50,69 @@ def parser():
         if action == 'grade':
             cmd.add_argument('--trusted-local', required=True, action='store_true',
                              help='execute reviewed candidate code on this worker, outside the solver sandbox')
+            cmd.add_argument('--isolated-sim', action=argparse.BooleanOptionalAction, default=None,
+                             help='release the sbt lock before simulation (pilot default: enabled)')
+            cmd.add_argument('--sim-slots', type=int, help='concurrent simulator slots per checkout (1..16)')
+            cmd.add_argument('--sim-wall-seconds', type=int, help='watchdog for the isolated JVM only')
+            cmd.add_argument('--vivado-slots', type=int, help='concurrent Vivado runs per checkout (1..16)')
     return cli
+
+
+def _write_private_json(path: Path, value: dict) -> None:
+    fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+    with os.fdopen(fd, 'w', encoding='utf-8') as handle:
+        json.dump(value, handle, sort_keys=True, indent=2)
+        handle.write('\n')
+
+
+def run_with_proxy(root: Path, instruction: str, args, cfg: dict) -> None:
+    """Run OpenCode against a loopback proxy that owns the upstream API key."""
+    token = secrets.token_urlsafe(24)
+    budget = llm_proxy.BudgetPolicy(max_llm_calls=args.max_llm_calls,
+                                    max_total_tokens=args.max_total_tokens)
+    proxy = llm_proxy.LlmProxy(llm_cfg=cfg, budget=budget, listen_tcp=('127.0.0.1', 0),
+                               client_token=token)
+    with proxy:
+        _host, port = proxy.bound_address
+        config_path = root / 'opencode-proxy.json'
+        _write_private_json(config_path, llm_config.opencode_config(
+            port=port, model=cfg['model'], token=token))
+        try:
+            opencode.solve(root, instruction, binary=args.opencode_bin,
+                           model='cfubench/target', timeout=args.timeout,
+                           config=config_path, network=args.allow_network)
+        finally:
+            runs.publish(root / 'llm_usage.json', {
+                'config': llm_config.describe(cfg, args.llm_config),
+                'usage': asdict(proxy.snapshot_usage()),
+                'budget': {'max_llm_calls': args.max_llm_calls,
+                           'max_total_tokens': args.max_total_tokens},
+            })
+
+
+@contextmanager
+def grade_environment(args):
+    """Map this CLI invocation to the shared worker protocol, including legacy tools."""
+    if args.command != 'grade':
+        yield
+        return
+    enabled = os.getenv('CFU_ISOLATED_SIM', '1') if args.isolated_sim is None else str(int(args.isolated_sim))
+    if enabled not in ('0', '1'):
+        raise ValueError('CFU_ISOLATED_SIM must be 0 or 1')
+    if enabled == '0' and (args.sim_slots is not None or args.sim_wall_seconds is not None):
+        raise ValueError('simulation slot and watchdog flags require isolated simulation')
+    options = {'CFU_ISOLATED_SIM': enabled, 'CFU_SIM_SLOTS': args.sim_slots,
+               'CFU_SIM_WALL_SECONDS': args.sim_wall_seconds, 'CFU_VIVADO_SLOTS': args.vivado_slots}
+    previous = {key: os.getenv(key) for key, value in options.items() if value is not None}
+    try:
+        os.environ.update({key: str(options[key]) for key in previous})
+        yield
+    finally:
+        for key, value in previous.items():
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value
 
 
 def dispatch(args):
@@ -57,21 +128,45 @@ def dispatch(args):
         extra = args.prompt_file.read_text(encoding='utf-8') if args.prompt_file else ''
         recipe = None
         if args.command == 'run':
-            if args.timeout < 1 or '/' not in args.model or args.model.startswith('-'):
-                raise ValueError('expected positive timeout and provider/model')
-            recipe = {'name': args.agent, 'model': args.model, 'timeout': args.timeout,
-                      'network': args.allow_network, 'custom_config': bool(args.config)}
+            if args.timeout < 1:
+                raise ValueError('timeout must be positive')
+            if args.max_llm_calls < 0 or args.max_total_tokens < 0:
+                raise ValueError('LLM budget limits must be non-negative')
+            if args.llm_config:
+                if args.config or args.model:
+                    raise ValueError('--llm-config cannot be combined with --config or --model')
+                if not args.allow_network:
+                    raise ValueError('--llm-config uses a localhost proxy; pass --allow-network to let the sandbox reach it')
+                cfg = llm_config.load_config(Path(__file__).resolve().parents[1], args.llm_config)
+                if not cfg.get('model'):
+                    raise ValueError('LLM config has no model')
+                recipe = {'name': args.agent, 'model': cfg['model'], 'timeout': args.timeout,
+                          'network': args.allow_network, 'custom_config': False,
+                          'llm_config': llm_config.describe(cfg, args.llm_config),
+                          'budget': {'max_llm_calls': args.max_llm_calls,
+                                     'max_total_tokens': args.max_total_tokens}}
+            else:
+                if args.max_llm_calls or args.max_total_tokens:
+                    raise ValueError('LLM budget flags require --llm-config')
+                if not args.model or '/' not in args.model or args.model.startswith('-'):
+                    raise ValueError('expected provider/model, or use --llm-config')
+                recipe = {'name': args.agent, 'model': args.model, 'timeout': args.timeout,
+                          'network': args.allow_network, 'custom_config': bool(args.config)}
         root, instruction = runs.prepare(task, run_id, extra=extra, recipe=recipe)
         if args.command == 'prepare':
             return {'run_id': run_id, 'instruction': instruction, 'workspace': str(root / 'work')}
         print(f'OpenCode run: {run_id}', file=sys.stderr, flush=True)
-        opencode.solve(root, instruction, binary=args.opencode_bin, model=args.model,
-                       timeout=args.timeout, config=args.config, network=args.allow_network)
+        if args.llm_config:
+            run_with_proxy(root, instruction, args, cfg)
+        else:
+            opencode.solve(root, instruction, binary=args.opencode_bin, model=args.model,
+                           timeout=args.timeout, config=args.config, network=args.allow_network)
     if args.command in ('run', 'submit'):
         receipt = runs.seal(root)
         return {'run_id': run_id, 'status': 'sealed', 'candidate_digest': receipt['candidate_digest']}
     from . import grading
-    report = grading.grade(root, execute=args.command == 'grade')
+    with grade_environment(args):
+        report = grading.grade(root, execute=args.command == 'grade')
     return {'run_id': run_id, 'result': str(root / (report['evaluation_id'] + '.json')),
             **{key: value for key, value in report.items() if key != 'gates'}}
 

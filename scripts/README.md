@@ -4,7 +4,7 @@ Run from the repository root using `bash <path>`. These scripts are development 
 
 ## Documented entry points
 
-The [validation guide](../skills/cfu-designer/references/validation-flow.md) and [BNRV instructions](../README_BNRV_SoC.md) still refer to these root paths:
+The [validation guide](../skills/cfu-designer/references/validation-flow.md) and some historical notes still refer to these root paths:
 
 - [gen_soc.sh](../gen_soc.sh): generate a MiCo SoC.
 - [sim_soc.sh](../sim_soc.sh): run an ELF with a fixed BitNet preset.

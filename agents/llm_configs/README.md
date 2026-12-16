@@ -148,3 +148,13 @@ Responses route, and a genuinely unsupported route is remembered for the rest of
 the run and reported as `fallback_reason`. Pin `chat` when a model's Responses
 route is worse (see the GLM/Kimi note above); pin `responses` to surface a
 rejection instead of degrading to chat.
+
+## OpenCode pilot
+
+The `cfubench` OpenCode pilot accepts the same JSON schema with
+`--llm-config NAME` (or a host JSON path). The key is loaded on the host and
+injected by a loopback proxy; the solver receives only an ephemeral local token
+and URL. In this checkout, `agents/llm_configs/*.json` files are ignored by Git,
+but prefer `api_key_env` and never commit or copy a real key into a report. See
+the [pilot guide](../../benchmark_docs/pilot.md) for the required `--allow-network`
+flag, budget options and evidence behavior.

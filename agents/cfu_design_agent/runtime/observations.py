@@ -96,6 +96,8 @@ def classify_failure(rung: str, result: dict[str, Any], text: str) -> FailureCat
     """Classify a failed command without changing the owning domain gate."""
     returncode = result.get("returncode")
     lower = text.lower()
+    if result.get("timeout_phase") in {"workspace_wait", "slot_wait", "vivado_slot_wait"}:
+        return "environment"
     if result.get("timed_out") or returncode == -9:
         return "timeout"
     if returncode == -2 or "access policy" in lower or "not allowlisted" in lower:

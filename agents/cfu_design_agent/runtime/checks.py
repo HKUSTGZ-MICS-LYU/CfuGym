@@ -95,7 +95,8 @@ def _run_check(
         stderr = exc.stderr or ""
         stdout_full = tools.filter_output(stdout) if isinstance(stdout, str) else ""
         stderr_full = tools.filter_output(stderr) if isinstance(stderr, str) else ""
-        timeout_message = f"command timed out after {timeout}s"
+        phase = getattr(exc, 'phase', '')
+        timeout_message = f"command timed out after {exc.timeout}s" + (f" ({phase})" if phase else "")
         result = {
             "command": " ".join(argv),
             "cwd": str(toolbox.workdir),
@@ -103,9 +104,13 @@ def _run_check(
             "stdout_tail": stdout_full[-2000:],
             "stderr_tail": (stderr_full + "\n" + timeout_message).strip()[-2000:],
             "timed_out": True,
+            **({"timeout_phase": phase} if phase else {}),
             "_stdout_full": stdout_full,
             "_stderr_full": (stderr_full + "\n" + timeout_message).strip(),
         }
+        if phase:
+            key = 'vivado_timing' if phase.startswith('vivado') else 'sbt_timing'
+            result[key] = getattr(exc, 'timing', {})
     except OSError as exc:
         result = {
             "command": " ".join(argv),
@@ -163,7 +168,8 @@ def _persist_check_log(state, toolbox, result, stdout_full, stderr_full, *,
             f"cwd: {result.get('cwd', '')}\n"
             f"returncode: {result.get('returncode')}\n"
             f"timed_out: {bool(result.get('timed_out', False))}\n"
-            f"cancelled: {bool(result.get('cancelled', False))}\n\n"
+            f"cancelled: {bool(result.get('cancelled', False))}\n"
+            f"timing: {result.get('sbt_timing') or result.get('vivado_timing') or {}}\n\n"
             "=== STDOUT ===\n" + stdout_full + "\n\n=== STDERR ===\n" + stderr_full
         )
         ref = artifacts.write_text(

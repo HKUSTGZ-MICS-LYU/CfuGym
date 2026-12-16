@@ -401,6 +401,7 @@ def main(
         print(f"aggregated: {result['records']} runs, {result['cells']} cells -> {result['summary']}")
         return 0
 
+    experiment.check_sim_resume(prior_experiment)
     generated_configs = configs.materialize_configs(opts.exp_id, opts.models, opts.temperature, opts.workdir)
     meta = experiment.materialize_experiment(opts)
     meta["configs"] = generated_configs

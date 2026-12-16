@@ -162,6 +162,16 @@ closed stdin by default and CI/server-autostart/supershell properties suitable f
 noninteractive commands. The optional experiment PATH shim remains compatible;
 manual sbt invocations outside the agent do not acquire the workspace lock.
 
+With `CFU_ISOLATED_SIM=1`, each MiCoSocSim is compiled and its classpath is
+snapshotted while holding this workspace lock, then the lock is released and a
+private JVM runs in a temporary workspace with a bounded watchdog. `CFU_SIM_SLOTS`
+(default 2) and `CFU_SIM_WALL_SECONDS` (default 900) control the separate
+simulator pool; waiting for a slot or the sbt lock is reported as an environment
+failure. The experiment harness records the simulator protocol and refuses to
+resume an older schedule after these settings change; use a new `--exp-id`.
+This mode is opt-in for the reference solver and on by default in the cfubench
+pilot replay.
+
 ### Benchmark verifier visibility
 
 The Embench `verify_benchmark` interface remains visible, but its function body is
@@ -1599,3 +1609,10 @@ vectorless estimates from board measurement, and current from historical PPA.
 Input hardware RTL is frozen and hashed before EDA. See
 [the Vivado/parallel-validation guide](../docs/cfu_agent_vivado_ppa.md) for exact
 options, artifact layout, recovery semantics and validation limits.
+
+Vivado commands also acquire a per-checkout file slot from a pool separate from
+the sbt lock and simulator slots. `CFU_VIVADO_SLOTS` (default 1, at most 16)
+limits concurrent Vivado processes sharing that checkout; each process keeps its
+own `--vivado-threads` setting. Waiting for a Vivado slot is bounded by the
+command timeout, does not hold the sbt lock, and is classified as an environment
+failure if the queue expires.

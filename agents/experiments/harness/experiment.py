@@ -5,7 +5,14 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from pathlib import Path
 
+from agents.cfu_design_agent.runtime import isolated_sim
 from agents.experiments.harness import execution, layers, metrics
+
+
+def check_sim_resume(prior: dict) -> None:
+    if prior and prior.get('sim_protocol') != isolated_sim.protocol():
+        raise SystemExit('simulation protocol mismatch: restore CFU_ISOLATED_SIM, CFU_SIM_SLOTS '
+                         'and CFU_SIM_WALL_SECONDS or use a new --exp-id')
 
 
 def materialize_experiment(opts) -> dict:
@@ -35,6 +42,7 @@ def materialize_experiment(opts) -> dict:
         for name, entry in definitions.items()
     }
     meta = {
+        'sim_protocol': isolated_sim.protocol(),
         "ablation_scheme": layers.ABLATION_SCHEME if is_ladder else "full-flow-v1",
         "exp_id": opts.exp_id,
         "created_at": datetime.now(timezone.utc).isoformat(),
