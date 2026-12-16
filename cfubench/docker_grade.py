@@ -409,6 +409,11 @@ def judge(task, job, out_dir, observations=None, *, host_run_dir=None, vivado_ru
     status_records = (cfu_status.get("records") or [cfu_status]) if cfu_status else []
     status_records = [record for record in status_records
                       if isinstance(record, dict) and record.get("benchmark") == task.name]
+    status_summary = dict(status_records[-1]) if status_records else cfu_status
+    if status_summary is not None:
+        status_summary["ok"] = bool(status_records) and all(
+            record.get("ok") is True for record in status_records
+        )
     if cfu_verify is None:
         correctness_ok, reason, terminal = False, "result_missing", "result_missing"
     elif not cfu_verify["pass"] or cfu_verify["verify"] != 1:
@@ -442,7 +447,7 @@ def judge(task, job, out_dir, observations=None, *, host_run_dir=None, vivado_ru
         "speedup_x100": speedup,
         "reference_result": ref_verify.get("result") if ref_verify else None,
         "cfu_result": cfu_verify.get("result") if cfu_verify else None,
-        "cfu_execution": cfu_status,
+        "cfu_execution": status_summary,
     }
     if reason:
         sim_gate["reason"] = reason
