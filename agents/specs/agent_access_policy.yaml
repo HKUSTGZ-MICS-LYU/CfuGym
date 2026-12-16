@@ -270,7 +270,7 @@ commands:
     argv_prefix: [python3, skills/cfu-designer/scripts/yosys_cost_report.py]
   amaranth_emit:
     executable: python3
-    argv_prefix: [python3, skills/cfu-designer/scripts/emit_agent_cfu_amaranth.py]
+    argv_prefix: [python3, src/main/python/amaranth_cfu/emit_agent_cfu_amaranth.py]
     required_tokens: [--src, --out]
     required_substring: "agents/generated/runs/"
     priority: 15

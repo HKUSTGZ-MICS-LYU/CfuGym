@@ -67,7 +67,9 @@ the solver's `/work` remains unchanged.
 This is only P1: the toolchain, `/scratch` build area, public self-test stub and
 the immutable OCI build/self-test image are not part of this release yet. The
 Agent can read the platform and CPU/SoC sources, but cannot compile or simulate
-the full project inside the sandbox.
+the full project inside the sandbox. The Amaranth emitter has been moved into
+`src/main/python/amaranth_cfu/`, so it is now part of the platform source view;
+the toolchain image and public build/self-test profile are the next P2 step.
 
 ### Original-style API-key config (host proxy)
 

@@ -28,8 +28,8 @@ import sys
 import types
 
 
-REPO_ROOT = Path(__file__).resolve().parents[3]
-AMARANTH_CFU_DIR = REPO_ROOT / "src" / "main" / "python" / "amaranth_cfu"
+REPO_ROOT = Path(__file__).resolve().parents[4]
+AMARANTH_CFU_DIR = Path(__file__).resolve().parent
 
 ALLOWED_IMPORT_ROOTS = frozenset({
     "amaranth",

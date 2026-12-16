@@ -5,7 +5,7 @@ This file is the ONLY hardware file edited in `--hw-lang amaranth` mode.
 Agent runs never edit this repository copy directly: each run seeds an
 isolated workspace copy under
   agents/generated/runs/<run_id>/workspace/design/AgentCfuAmaranth.py
-and compiles it to Verilog via `skills/cfu-designer/scripts/emit_agent_cfu_amaranth.py`
+and compiles it to Verilog via `src/main/python/amaranth_cfu/emit_agent_cfu_amaranth.py`
 before feeding it into `AgentCfuVerilogHost` (`GenAgentCfu` / `MiCoSocGen` / `MiCoSocSim`).
 
 Design style closely matches upstream CFU-Playground (`amaranth_cfu`):

@@ -13,7 +13,7 @@ from agents.cfu_design_agent.stages import fallbacks
 
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-EMITTER_PATH = REPO_ROOT / "skills" / "cfu-designer" / "scripts" / "emit_agent_cfu_amaranth.py"
+EMITTER_PATH = REPO_ROOT / "src" / "main" / "python" / "amaranth_cfu" / "emit_agent_cfu_amaranth.py"
 
 
 def _load_emitter_module():
@@ -103,7 +103,7 @@ class AmaranthModeTests(unittest.TestCase):
             "isa_spec": isa_spec,
         }
         emit_cmd = commands.agent_cfu_amaranth_emit_command(state, isa_spec)
-        self.assertEqual(emit_cmd[:2], ["python3", "skills/cfu-designer/scripts/emit_agent_cfu_amaranth.py"])
+        self.assertEqual(emit_cmd[:2], ["python3", "src/main/python/amaranth_cfu/emit_agent_cfu_amaranth.py"])
         self.assertIn(f"{run_root}/workspace/design/AgentCfuAmaranth.py", emit_cmd)
         self.assertIn(f"{run_root}/workspace/design/AgentCfuVerilog.v", emit_cmd)
         self.assertIn("--vlen", emit_cmd)

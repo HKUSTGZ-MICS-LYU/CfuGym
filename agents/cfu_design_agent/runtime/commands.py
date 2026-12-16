@@ -42,7 +42,7 @@ def agent_cfu_amaranth_emit_command(state: CfuDesignState, spec: dict | None = N
     isa = spec if isinstance(spec, dict) else (state.get("isa_spec", {}) or {})
     flags = [f.replace("--agent-cfu-", "--") for f in agent_cfu_datapath_flags(isa)
              if f not in ("--agent-cfu-advanced-mem", "--agent-cfu-burst-mem")]
-    return ["python3", "skills/cfu-designer/scripts/emit_agent_cfu_amaranth.py",
+    return ["python3", "src/main/python/amaranth_cfu/emit_agent_cfu_amaranth.py",
             "--src", src_path, "--out", out_path, *flags]
 
 

@@ -5,8 +5,9 @@
 **Implementation status:** P1 is implemented in `cfubench/platform_snapshot.py`
 and the managed OpenCode sandbox mounts the allowlisted snapshot at
 `/platform/repo`; its manifest digest is recorded in `task.json` and
-`recipe.json`. P2+ (toolchain image, `/scratch` build/self-test profile, OCI
-grader worker) remains planned.
+`recipe.json`. The P2 Amaranth emitter relocation is also complete
+(`src/main/python/amaranth_cfu/emit_agent_cfu_amaranth.py`). The toolchain
+image, `/scratch` build/self-test profile and OCI grader worker remain planned.
 
 ## Current boundary
 
@@ -53,11 +54,9 @@ every included file, submodule revision, license and tool version in
 - `src/main/scala/` (CPU, SoC, execution, memory, `vexiiriscv/test/` probe
   helpers imported by `MiCoSocSim`, and `AgentCfuLib.scala`; **not**
   `src/test/scala/`);
-- `src/main/python/amaranth_cfu/` plus the Amaranth-to-Verilog emitter
-  (currently `skills/cfu-designer/scripts/emit_agent_cfu_amaranth.py` — relocate
-  this emitter into `src/main/python/amaranth_cfu/` or `/opt/toolchains` before
-  P2 so `skills/` stays completely excluded and no build script depends on
-  `skills/`);
+- `src/main/python/amaranth_cfu/` plus the relocated Amaranth-to-Verilog emitter
+  (`src/main/python/amaranth_cfu/emit_agent_cfu_amaranth.py`), so `skills/`
+  stays completely excluded and no build script depends on `skills/`;
 - `ext/SpinalHDL/`:
   - **Preferred build profile (`SPINALHDL_FROM_SOURCE=0`):** prebuild and
     publish the pinned SpinalHDL artifacts (core, lib, sim, idslplugin) into a
