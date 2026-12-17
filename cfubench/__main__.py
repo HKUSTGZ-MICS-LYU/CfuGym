@@ -16,7 +16,9 @@ from . import broker, embench, llm_config, llm_proxy, opencode, platform_snapsho
 def parser():
     cli = argparse.ArgumentParser(prog='cfubench', description=__doc__)
     sub = cli.add_subparsers(dest='command', required=True)
-    sub.add_parser('list', help='check and list the 19 Embench tasks')
+    list_cmd = sub.add_parser('list', help='check and list the 19 Embench tasks')
+    list_cmd.add_argument('--preset', choices=tuple(embench.PRESETS), default=None,
+                          help='list one benchmark preset instead of the full suite')
     for action in ('prepare', 'run'):
         cmd = sub.add_parser(action, help='prepare an editable task' if action == 'prepare'
                              else 'run OpenCode and seal the submission; no host grading')
@@ -182,7 +184,25 @@ def grade_environment(args):
 def dispatch(args):
     if args.command == 'list':
         embench.check_suite()
-        return {'tasks': embench.TASKS, 'languages': embench.LANGUAGES, 'backends': embench.BACKENDS}
+        result = {'languages': embench.LANGUAGES, 'backends': embench.BACKENDS}
+        if args.preset is not None:
+            result.update({
+                'preset': args.preset,
+                'tasks': list(embench.preset_tasks(args.preset)),
+                'weights': embench.preset_weights(args.preset),
+            })
+            return result
+        result.update({
+            'tasks': embench.TASKS,
+            'presets': {
+                name: {
+                    'tasks': list(embench.preset_tasks(name)),
+                    'weights': embench.preset_weights(name),
+                }
+                for name in embench.PRESETS
+            },
+        })
+        return result
     if args.command == 'repair':
         from . import repair
         return repair.dispatch(args, run_agent=run_managed)

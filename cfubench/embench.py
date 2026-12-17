@@ -19,11 +19,46 @@ LANGUAGES = ('spinal', 'verilog', 'amaranth')
 BACKENDS = ('yosys', 'vivado')
 TEMPLATE = 'skills/cfu-designer/assets/templates/cfu_intrinsics.h'
 
+# Mini-5 is the benchmark subset defined in the original CfuGym repository
+# (docs/embench_presets.md and agents/experiments/harness/presets.py).  The
+# weights are historical stratum sizes used for weighted MiniScore reporting;
+# they are not repeat counts.  The cfubench pilot only exposes the selection
+# and weights here; aggregate scoring remains outside the per-task CLI.
+MINI_WEIGHTS = {
+    'nettle-sha256': 4,
+    'tarfind': 5,
+    'wikisort': 3,
+    'xgboost': 5,
+    'picojpeg': 2,
+}
+MINI_TASKS = tuple(MINI_WEIGHTS)
+PRESETS = {
+    'full': {'tasks': TASKS, 'weights': None},
+    'mini': {'tasks': MINI_TASKS, 'weights': MINI_WEIGHTS},
+}
+
+
+def preset_tasks(name):
+    try:
+        return tuple(PRESETS[name]['tasks'])
+    except KeyError as exc:
+        raise ValueError(f'unknown benchmark preset: {name}') from exc
+
+
+def preset_weights(name):
+    preset_tasks(name)
+    weights = PRESETS[name]['weights']
+    return dict(weights) if weights is not None else None
+
 
 def check_suite():
     found = set(embench.list_benchmarks(ROOT))
     if found != set(TASKS):
         raise ValueError(f'Embench suite mismatch: {sorted(found ^ set(TASKS))}; check the pinned submodule')
+    for name, preset in PRESETS.items():
+        unknown = set(preset['tasks']) - set(TASKS)
+        if unknown:
+            raise ValueError(f'preset {name} references unknown tasks: {sorted(unknown)}')
 
 
 @dataclass(frozen=True)

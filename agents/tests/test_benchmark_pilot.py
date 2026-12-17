@@ -56,6 +56,29 @@ class PilotTest(unittest.TestCase):
                             self.assertEqual(text[a:b].strip(), source_visibility.MARKER)
                 self.assertFalse((root / 'work/support/huffbench_harness.c').exists())
 
+    def test_mini_preset_matches_original_cfugym_subset_and_list_cli(self):
+        self.assertEqual(embench.MINI_WEIGHTS, {
+            'nettle-sha256': 4,
+            'tarfind': 5,
+            'wikisort': 3,
+            'xgboost': 5,
+            'picojpeg': 2,
+        })
+        self.assertEqual(embench.preset_tasks('mini'), tuple(embench.MINI_WEIGHTS))
+        self.assertEqual(embench.preset_weights('mini'), embench.MINI_WEIGHTS)
+        self.assertEqual(embench.preset_tasks('full'), embench.TASKS)
+        self.assertIsNone(embench.preset_weights('full'))
+        with self.assertRaises(ValueError):
+            embench.preset_tasks('missing')
+        full = cli.dispatch(cli.parser().parse_args(['list']))
+        self.assertEqual(full['tasks'], embench.TASKS)
+        self.assertEqual(full['presets']['mini']['tasks'], list(embench.MINI_TASKS))
+        self.assertEqual(full['presets']['mini']['weights'], embench.MINI_WEIGHTS)
+        mini = cli.dispatch(cli.parser().parse_args(['list', '--preset', 'mini']))
+        self.assertEqual(mini['preset'], 'mini')
+        self.assertEqual(mini['tasks'], list(embench.MINI_TASKS))
+        self.assertEqual(mini['weights'], embench.MINI_WEIGHTS)
+
     def test_language_and_backend_matrix(self):
         for lang in embench.LANGUAGES:
             for backend in embench.BACKENDS:

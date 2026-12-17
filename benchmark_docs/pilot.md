@@ -28,6 +28,33 @@ slre        statemate     tarfind       ud        wikisort    xgboost
 
 Each task takes `--hw-lang spinal|verilog|amaranth` and `--cost-backend yosys|vivado`. Defaults are `spinal` and `yosys`. These 114 configurations are **19 problems**, not 114 independent questions.
 
+### Mini-5 preset
+
+The original CfuGym repository defines a five-task Mini-5 preset for cheap
+iteration and early model screening (`docs/embench_presets.md` and
+`agents/experiments/harness/presets.py`). The same selection is carried into
+`cfubench` and can be inspected without changing the full suite:
+
+```bash
+python3 -m cfubench list --preset mini
+```
+
+The fixed selection and historical stratum weights are:
+
+| Task | Weight |
+| --- | ---: |
+| `nettle-sha256` | 4 |
+| `tarfind` | 5 |
+| `wikisort` | 3 |
+| `xgboost` | 5 |
+| `picojpeg` | 2 |
+
+Weights are not repeat counts; the weighted `MiniScore` aggregate from the
+original experiment harness is not computed by the per-task cfubench CLI yet.
+The full 19-task catalog remains the default, and `list` still reports both
+presets so a future aggregate/report layer can select and label them without
+mixing suites.
+
 | Language | Editable files under `design/` |
 | --- | --- |
 | `spinal` | `AgentCfu.scala`, `AgentCfuFiber.scala` |
