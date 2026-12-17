@@ -100,7 +100,7 @@ class PilotTest(unittest.TestCase):
 
         def grade(root, **kwargs):
             order.append(('grade', root.name))
-            self.assertEqual(kwargs['image'], 'cfubench/solver:test')
+            self.assertEqual(kwargs['image'], 'sha256:image')
             self.assertEqual(kwargs['grade_timeout'], 1800)
             self.assertFalse(kwargs['allow_platform_drift'])
             return report

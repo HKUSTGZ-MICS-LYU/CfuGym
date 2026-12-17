@@ -63,6 +63,51 @@ def parser():
             cmd.add_argument('--vivado-slots', type=int, help='concurrent Vivado runs per checkout (1..16)')
             cmd.add_argument('--allow-platform-drift', action='store_true',
                              help='local debugging only: grade despite a changed platform snapshot')
+    bench = sub.add_parser(
+        'benchmark', help='run a benchmark preset in parallel with live progress and a summary'
+    )
+    selection = bench.add_mutually_exclusive_group()
+    selection.add_argument('--preset', choices=('full', 'mini'), default=None,
+                           help='benchmark preset (default: mini)')
+    selection.add_argument('--tasks', default=None,
+                           help='comma-separated task names (overrides the preset)')
+    bench.add_argument('--jobs', type=int, default=1,
+                       help='maximum concurrent solver/grader jobs (1..64; default 1)')
+    bench.add_argument('--repeats', type=int, default=1,
+                       help='independent repeats per task (default 1)')
+    bench.add_argument('--batch-id', default=None,
+                       help='explicit batch ID (default auto bench-<UTC timestamp>-<4hex>)')
+    bench.add_argument('--keep-scratch', action='store_true',
+                       help='keep scratch/, home/ and Yosys evaluation workspaces')
+    bench.add_argument('--no-progress', action='store_true',
+                       help='disable tqdm dynamic progress (plain stderr lines)')
+    bench.add_argument('--hw-lang', choices=embench.LANGUAGES, default='spinal')
+    bench.add_argument('--cost-backend', choices=embench.BACKENDS, default='yosys')
+    bench.add_argument('--fpga-part', default=embench.Task.fpga_part)
+    bench.add_argument('--target-frequency-mhz', type=float, default=embench.Task.target_frequency_mhz)
+    bench.add_argument('--max-yosys-cells', type=int, default=embench.Task.max_yosys_cells)
+    bench.add_argument('--eda-timeout', type=int, default=embench.Task.eda_timeout)
+    bench.add_argument('--vivado-threads', type=int, default=embench.Task.vivado_threads)
+    bench.add_argument('--prompt-file', type=Path, help='extra UTF-8 solver instructions')
+    bench.add_argument('--agent', choices=['opencode'], default='opencode')
+    bench.add_argument('--opencode-bin', default='opencode')
+    bench.add_argument('--model', default=None, help='provider/model for a direct --config run')
+    bench.add_argument('--config', type=Path, help='dedicated solver-visible OpenCode JSON config')
+    bench.add_argument('--llm-config', default=None,
+                       help='host-only original-style LLM config: name under agents/llm_configs or JSON path')
+    bench.add_argument('--max-llm-calls', type=int, default=0,
+                       help='per-job host proxy call limit (0 = unlimited)')
+    bench.add_argument('--max-total-tokens', type=int, default=0,
+                       help='per-job host proxy total-token limit (0 = unlimited)')
+    bench.add_argument('--allow-network', action='store_true', help='share host network (open track only)')
+    bench.add_argument('--timeout', type=int, default=1800, help='per-job solver budget in seconds')
+    bench.add_argument('--image', default='cfubench/solver:p2',
+                       help='solver and Zone B grading image (default: cfubench/solver:p2)')
+    bench.add_argument('--grade-timeout', type=int, default=3600,
+                       help='per-job Zone B grading wall-clock limit')
+    bench.add_argument('--vivado-slots', type=int, help='concurrent Vivado runs per checkout (1..16)')
+    bench.add_argument('--allow-platform-drift', action='store_true',
+                       help='local debugging only: allow a changed platform snapshot')
     cmd = sub.add_parser('repair', help='opt-in multi-round repair/optimize track with bounded J feedback')
     cmd.add_argument('--task', required=True, choices=embench.TASKS)
     cmd.add_argument('--hw-lang', choices=embench.LANGUAGES, default='spinal')
@@ -228,6 +273,9 @@ def dispatch(args):
     if args.command == 'repair':
         from . import repair
         return repair.dispatch(args, run_agent=run_managed)
+    if args.command == 'benchmark':
+        from . import benchmark
+        return benchmark.dispatch(args)
     run_id = args.run_id or uuid4().hex
     root = runs.run_dir(run_id)
     if args.command in ('prepare', 'run', 'run-and-grade'):
@@ -278,7 +326,15 @@ def dispatch(args):
             platform_obj = platform_snapshot.ensure_snapshot()
             platform_info = {'manifest_digest': platform_obj.digest}
             if image:
-                image_id = opencode.docker_image_digest(image, platform_digest=platform_obj.digest)
+                image_platform_digest = (
+                    None
+                    if args.command == 'run-and-grade'
+                    and getattr(args, 'allow_platform_drift', False)
+                    else platform_obj.digest
+                )
+                image_id = opencode.docker_image_digest(
+                    image, platform_digest=image_platform_digest
+                )
                 platform_info['image_digest'] = image_id
                 runtime_image = image_id
         scratch = '/scratch' if image else '/tmp'
@@ -308,7 +364,7 @@ def dispatch(args):
         from . import docker_grade
         with grade_environment(args):
             report = docker_grade.grade(
-                root, image=args.image, grade_timeout=args.grade_timeout,
+                root, image=runtime_image or args.image, grade_timeout=args.grade_timeout,
                 allow_platform_drift=args.allow_platform_drift,
             )
     else:

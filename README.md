@@ -14,6 +14,29 @@ These commands require PyYAML, the pinned Embench checkout and `sw/embench`, but
 
 OpenCode can use the original-style `agents/llm_configs/*.json` schema with an `api_key` or `api_key_env`: pass `--llm-config NAME` and let the [host-side proxy](benchmark_docs/pilot.md#original-style-api-key-config-host-proxy) hold the upstream secret.
 
+## Run a whole benchmark preset
+
+Run every task in the original CfuGym Mini-5 preset with up to four concurrent
+solver/grade jobs in one command:
+
+```bash
+python3 -m cfubench benchmark --preset mini --agent opencode \
+  --llm-config deepseek-flash --allow-network --jobs 4
+```
+
+The command generates unique batch/run IDs, launches isolated `run-and-grade`
+children, shows live per-job OpenCode/grading status with tqdm on stderr, and
+prints the aggregate summary JSON to stdout. The full summary and logs are
+written under `agents/generated/cfubench/<batch-id>-batch/`. Defaults are
+`--preset mini`, `--image cfubench/solver:p2`, `--jobs 1` and `--repeats 1`;
+use `--preset full` for all 19 tasks, `--tasks a,b` for an explicit subset, and
+`--repeats N` for R>1. `--max-llm-calls` and `--max-total-tokens` are
+**per-job** limits (`0` means unlimited). Each job is cleaned of `scratch/` and
+`home/` after completion unless `--keep-scratch` is passed; Vivado PPA evidence
+is retained. `--jobs 4` needs enough Docker memory/CPU for four containers
+(each defaults to 12 GiB and 8 CPUs; override with `CFUBENCH_DOCKER_MEMORY` /
+`CFUBENCH_DOCKER_CPUS`).
+
 ## Run one benchmark (R=1)
 
 R=1 means one task, one solver run and one independent grade. Pick a task from `python3 -m cfubench list`, or take one of the five Mini-5 tasks from:
@@ -36,7 +59,7 @@ python3 -m cfubench run-and-grade \
 
 `run-and-grade` requires `--image`; that image is used for both the solver sandbox and the fresh read-only Zone B grading container. To keep the two stages separate, use `python3 -m cfubench run ...` followed by `python3 -m cfubench grade <run-id> --image cfubench/solver:p2` (or `grade --trusted-local` on a reviewed host worker). Without `--image`, `run` uses Bubblewrap and a standalone `opencode`.
 
-`--run-id` is the experiment identifier; use a fresh ID for every repeat. `--hw-lang` and `--cost-backend` default to `spinal` and `yosys`. `--max-llm-calls` and `--max-total-tokens` are optional proxy limits (`0` means unlimited). For a different benchmark, only change `--task` and `--run-id`; for a Mini-5 batch, run the same command once per selected task with unique IDs. `--image` requires access to the Docker daemon; if `/var/run/docker.sock` reports permission denied, use a user in the `docker` group or prefix the command with `sg docker -c '...'`.
+`--run-id` is the experiment identifier; use a fresh ID for every repeat. `--hw-lang` and `--cost-backend` default to `spinal` and `yosys`. `--max-llm-calls` and `--max-total-tokens` are optional proxy limits (`0` means unlimited). For a different single task, only change `--task` and `--run-id`; to run the full Mini-5 batch in parallel use `cfubench benchmark --preset mini ...` above. `--image` requires access to the Docker daemon; if `/var/run/docker.sock` reports permission denied, use a user in the `docker` group or prefix the command with `sg docker -c '...'`.
 
 ## Start here
 

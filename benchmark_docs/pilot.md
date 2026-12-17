@@ -63,6 +63,49 @@ mixing suites.
 
 All modes also accept `src/*.c` from the task and `include/cfu_intrinsics.h`. Preserve the platform interface, use `custom0` and call a `cfu_*` datapath operation from the workload. The pilot follows the existing no-ISA-contract mode: no YAML, stage submissions or required design sequence. Both hardware and workload sources must change. Supporting headers and libraries are checked against the baseline. The editable file list in the instruction is exhaustive; use `/tmp` for experiments in the bwrap sandbox, or `/scratch` when running with `--image`. Keep masked verifier comments intact. The host restores private bodies on replay; `huffbench` has a separate host-owned driver.
 
+### Batch benchmark (parallel preset)
+
+Run every task in a preset with isolated `run-and-grade` child processes:
+
+```bash
+python3 -m cfubench benchmark --preset mini --agent opencode \
+  --llm-config deepseek-flash --allow-network --jobs 4
+```
+
+Defaults: `--preset mini`, `--image cfubench/solver:p2`, `--jobs 1`, `--repeats 1`.
+Use `--preset full` for all 19 tasks, `--tasks crc32,tarfind` for an explicit
+subset, and `--repeats N` for R>1. Each job gets a unique generated run ID
+(`<batch-id>-<task>` or `-rNN` for repeats) and its own solver proxy, workspace,
+sealed submission and Zone B grading container. `--max-llm-calls` and
+`--max-total-tokens` are **per-job** limits (`0` means unlimited). All valid
+`run-and-grade` task/solver/grade options are forwarded; Docker access and the
+selected image are checked before any job starts, and the image is pinned to
+its immutable digest for every child.
+
+Progress is rendered on stderr with `tqdm` (or plain lines with `--no-progress`
+or when stderr is not a TTY), using one overall bar plus one fixed row per
+concurrent worker slot. Each row shows the task, current phase (`preparing`,
+`model`, `tool <name>`, `waiting model`, `sealing`, `grading`, `finishing`),
+completed steps, tool-call count/last tool, approximate live tokens and elapsed
+time. Final JSON remains on stdout.
+
+The batch summary is written atomically to
+`agents/generated/cfubench/<batch-id>-batch/summary.json` and printed to stdout.
+It records batch/preset/weights, config/image/platform digests, per-job
+`run_id`, status, report path, candidate digest, reference/CFU cycles,
+`speedup_x100`, cell count, correctness/timing/cost flags, authoritative
+`llm_usage.json` usage and elapsed time. This summary is local and unreviewed;
+it is never auto-imported into `leaderboard/results.json`.
+
+By default each job's `scratch/`, `home/`, `opencode-proxy.json` and Yosys
+private evaluation workspace are removed after it finishes. Vivado evaluation
+workspaces (including `grade_vivado/`) are retained as PPA evidence, and
+`--keep-scratch` retains all disposable files. Each solver/grader container
+defaults to 12 GiB memory and 8 CPUs, so size `--jobs` for the host (or set
+`CFUBENCH_DOCKER_MEMORY` / `CFUBENCH_DOCKER_CPUS`); Ctrl-C stops dispatching,
+sends SIGINT to active children with a grace period, then cleans up and writes
+a partial `cancelled: true` summary.
+
 ## Option A: edit by hand
 
 ```bash

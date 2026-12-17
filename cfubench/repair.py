@@ -13,13 +13,11 @@ import json
 import os
 from pathlib import Path
 import re
-import shutil
-import stat
 import sys
 import time
 from uuid import uuid4
 
-from . import embench, llm_config, opencode, platform_snapshot, runs
+from . import embench, llm_config, opencode, platform_snapshot, runs, storage
 
 
 FEEDBACK_SCHEMA = "cfubench-repair-feedback/1"
@@ -62,49 +60,12 @@ def _read_json(path: Path):
 
 
 def _rmtree(path: Path) -> None:
-    """Remove a disposable tree even when a container left read-only files."""
-    path = Path(path)
-    if not path.exists() and not path.is_symlink():
-        return
-    if path.is_symlink() or not path.is_dir():
-        try:
-            path.unlink()
-        except OSError:
-            pass
-        return
-    try:
-        info = os.lstat(path)
-        os.chmod(path, stat.S_IMODE(info.st_mode) | stat.S_IWUSR | stat.S_IXUSR)
-    except OSError:
-        pass
-    for base, dirs, files in os.walk(path, topdown=True, followlinks=False):
-        for name in dirs:
-            item = Path(base) / name
-            try:
-                info = os.lstat(item)
-                if not stat.S_ISLNK(info.st_mode):
-                    os.chmod(item, stat.S_IMODE(info.st_mode) | stat.S_IWUSR | stat.S_IXUSR)
-            except OSError:
-                pass
-        for name in files:
-            item = Path(base) / name
-            try:
-                info = os.lstat(item)
-                if not stat.S_ISLNK(info.st_mode):
-                    os.chmod(item, stat.S_IMODE(info.st_mode) | stat.S_IWUSR)
-            except OSError:
-                pass
-    shutil.rmtree(path, ignore_errors=True)
+    storage.rmtree(path)
 
 
 def _clean_heavy(root: Path) -> None:
     """Drop the large disposable parts of a round workspace."""
-    for name in ("scratch", "home"):
-        _rmtree(Path(root) / name)
-    try:
-        (Path(root) / "opencode-proxy.json").unlink()
-    except OSError:
-        pass
+    storage.clean_heavy(root)
 
 
 def feedback_payload(report: dict, *, round_number: int, mode: str) -> dict:
