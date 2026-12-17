@@ -1,8 +1,7 @@
 # CfuGym-Bench leaderboard
 
 Static, client-side viewer for reviewed **single-submit, Yosys** results. Without a
-`leaderboard/results.json` input the builder generates **fictional sample data**
-for both suites. Model names identify UI examples, not measured rankings.
+`leaderboard/results.json` input both suites remain empty.
 
 ## Local preview
 
@@ -31,12 +30,10 @@ inference or simulation required. All browser assets are local.
 3. Check `https://<owner>.github.io/<repo>/leaderboard/` after Pages builds.
    For this repository: <https://hkustgz-mics-lyu.github.io/CfuGym-Bench/leaderboard/>.
 
-## Replace samples with reviewed summaries
+## Add reviewed summaries
 
 Add `leaderboard/results.json` with `full` and/or `mini` arrays. An omitted
-suite is empty, never filled with samples. For an editable **synthetic** example
-print `python3 -c 'import json; from leaderboard.build import samples; print(json.dumps(samples(), indent=2))'`.
-Do not publish this example as real data. Each array item has this shape
+suite remains empty. Each array item has this shape
 (only one task shown; all tasks in the [preset](../cfubench/embench.py) are required):
 
 ```json

@@ -3,7 +3,6 @@
 import json
 import math
 from pathlib import Path
-import random
 import shutil
 from statistics import geometric_mean, median
 
@@ -68,34 +67,6 @@ def summarize(entry, preset):
                 cost=total, average=total / len(tasks) if total is not None else None)
 
 
-def samples():
-    """Fictional observations and rates for UI preview, never mixed with real entries."""
-    rng = random.Random(541)
-    models = [
-        ('Claude Opus 4.6', 'Claude Code', 'verilog', 17, 4.7, 5),
-        ('GPT-5.3 Codex', 'Codex', 'verilog', 16, 4.3, 3),
-        ('Gemini 3 Pro', 'Gemini CLI', 'spinal', 15, 3.6, 2),
-        ('Claude Sonnet 4.5', 'OpenCode', 'amaranth', 14, 3.3, 3),
-        ('DeepSeek V3.2', 'OpenCode', 'verilog', 13, 3.0, .35),
-        ('Qwen3-Coder', 'OpenCode', 'spinal', 12, 2.6, .6),
-        ('GPT-5 Mini', 'Codex', 'verilog', 11, 2.4, .45),
-        ('Devstral 2', 'OpenCode', 'amaranth', 10, 2, .8),
-    ]
-    entries = []
-    for model, agent, language, n, gain, price in models:
-        results = {}
-        for i, task in enumerate(rng.sample(PRESETS['full']['tasks'], 19)):
-            usage = dict(input_tokens=rng.randint(160000, 480000), cached_input_tokens=rng.randint(0, 155000),
-                         output_tokens=rng.randint(9000, 43000))
-            results[task] = dict(status='passed' if i < n else rng.choice(['failed', 'invalid', 'timeout']),
-                                 reference_cycles=1_000_000, cfu_cycles=int(1_000_000 / rng.uniform(.55 * gain, 1.5 * gain)),
-                                 num_cells=rng.randint(1600, 24500), usage=usage)
-        entries.append(dict(model=model, agent=agent, language=language, results=results,
-                            prices=dict(input=price, cached=price / 5, output=price * 4)))
-    mini = [dict(e, results={t: e['results'][t] for t in PRESETS['mini']['tasks']}) for e in entries]
-    return dict(full=entries, mini=mini)
-
-
 def unique_keys(pairs):
     obj = dict(pairs)
     if len(obj) != len(pairs):
@@ -105,11 +76,10 @@ def unique_keys(pairs):
 
 def build():
     source = ROOT / 'results.json'
-    demo = not source.exists()
-    data = samples() if demo else json.loads(source.read_text(), object_pairs_hook=unique_keys)
-    if not data or data.keys() - PRESETS.keys():
+    data = json.loads(source.read_text(), object_pairs_hook=unique_keys) if source.exists() else {}
+    if not isinstance(data, dict) or data.keys() - PRESETS.keys():
         raise ValueError('expected full and/or mini suites')
-    output = dict(demo=demo, suites={})
+    output = dict(suites={})
     for name, preset in PRESETS.items():
         entries = [summarize(e, preset) for e in data.get(name, [])]
         if len({(e['model'], e['agent'], e['language']) for e in entries}) != len(entries):
@@ -120,7 +90,7 @@ def build():
     site = ROOT / '_site'
     shutil.copytree(ROOT / 'web', site, dirs_exist_ok=True)
     (site / 'data.js').write_text('const board = ' + payload + ';\n')
-    print(f'Built {site} ({"sample" if demo else "reviewed"} data)')
+    print(f'Built {site}')
 
 
 if __name__ == '__main__':

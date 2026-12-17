@@ -7,7 +7,6 @@ const paths = {
   external: 'M6 18 18 6M7 6h11v11',
   moon: 'M21 13A9 9 0 1 1 11 3a7.5 7.5 0 0 0 10 10Z',
   sun: 'M17 12a5 5 0 1 1-10 0 5 5 0 0 1 10 0M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1 1m12 12 1 1M5 19l1-1M18 6l1-1',
-  flask: 'M9 3h6m-5 0v7L4 19q-1 2 2 2h12q3 0 2-2l-6-9V3M8 14h8',
   send: 'M22 2 2 10l8 4 4 8 8-20ZM10 14 22 2',
   chip: 'M5 5h14v14H5zM9 9h6v6H9zM9 2v3m6 0V2M9 19v3m6 0v-3M2 9h3m0 6H2m17 0h3m0-6h-3',
   tag: 'M3 3h9l10 10-9 9L3 12ZM8 8h.1',
@@ -34,7 +33,7 @@ const pages = {
   benchmarks: ['Benchmarks', 'Compare per-task results across the Embench suite.'],
   methodology: ['Methodology', 'How single-submit designs are evaluated, scored and ranked.']
 };
-let page, preset = board.suites.full.entries.length ? 'full' : 'mini';
+let page, preset = !board.suites.full.entries.length && board.suites.mini.entries.length ? 'mini' : 'full';
 let sortKey = 'score', order = -1, visible = [];
 const suite = () => board.suites[preset];
 const label = key => key === 'full' ? 'Full' : 'Mini';
@@ -88,9 +87,10 @@ function render() {
     return x == null || y == null ? (x == null) - (y == null) : order * (x - y);
   });
   $('#export').disabled = !visible.length;
-  $('#results').innerHTML = visible.length ? (page === 'benchmarks' ? matrix() : table()) +
+  const grid = page === 'benchmarks' ? (visible.length ? matrix() : '') : table();
+  $('#results').innerHTML = grid + (visible.length ?
     `<div class="summary"><span>${visible.length} of ${entries.length} configurations</span><span>${page === 'benchmarks' ? 'CFU Score · Select a cell for details' : 'Select a model for per-benchmark results'}</span></div>` :
-    `<div class="empty">${entries.length ? 'No matching models. <button class="link" id="clear">Clear search and filters</button>' : 'No results published for this suite yet.'}</div>`;
+    `<div class="empty">${entries.length ? 'No matching models. <button class="link" id="clear">Clear search and filters</button>' : 'No results published for this suite yet.'}</div>`);
 }
 function details(id, task) {
   const e = suite().entries[id];
@@ -104,13 +104,13 @@ function details(id, task) {
 function exportCSV() {
   const rows = [['source', 'suite', 'rank', 'model', 'agent', 'language', ...Object.keys(columns), 'task', 'status', 'task_score', 'speedup', 'num_cells', 'task_cost_usd']];
   for (const e of visible) for (const [t, r] of Object.entries(e.results)) {
-    rows.push([board.demo ? 'sample' : 'reviewed', preset, e.rank, e.model, e.agent, e.language, ...Object.keys(columns).map(k => e[k]), t, r.status, r.score, r.speed, r.cells, r.cost]);
+    rows.push(['reviewed', preset, e.rank, e.model, e.agent, e.language, ...Object.keys(columns).map(k => e[k]), t, r.status, r.score, r.speed, r.cells, r.cost]);
   }
   const quote = v => '"' + String(v ?? '').replace(/^\s*[=+@-]/, "'$&").replaceAll('"', '""') + '"';
   const csv = rows.map(row => row.map(quote).join(',')).join('\r\n');
   const a = document.createElement('a');
   a.href = URL.createObjectURL(new Blob([csv], {type: 'text/csv;charset=utf-8'}));
-  a.download = `cfugym-${preset}${board.demo ? '-sample' : ''}.csv`;
+  a.download = `cfugym-${preset}.csv`;
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
@@ -143,8 +143,6 @@ for (const k of ['agent', 'language']) {
   select.onchange = render;
 }
 $('#weights').textContent = Object.entries(board.suites.mini.weights).map(([t, w]) => `${t} (${w})`).join(', ');
-$('#demo').hidden = $('#notice').hidden = !board.demo;
-$('#disclaimer').textContent = board.demo ? 'Illustrative results only · Not measured performance' : 'Single submit · v1.0';
 $('#board').onclick = event => {
   const action = event.target.closest('button, tr[data-id]');
   if (!action) return;
