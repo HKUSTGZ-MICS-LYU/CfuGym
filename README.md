@@ -22,20 +22,21 @@ R=1 means one task, one solver run and one independent grade. Pick a task from `
 python3 -m cfubench list --preset mini
 ```
 
-For example, run and seal `crc32` once, then grade the sealed receipt:
+For example, run, seal and grade `crc32` once in a single command:
 
 ```bash
-python3 -m cfubench run \
+python3 -m cfubench run-and-grade \
   --agent opencode --llm-config deepseek-flash --allow-network \
   --image cfubench/solver:p2 --timeout 7200 \
+  --grade-timeout 1800 \
   --max-llm-calls 200 --max-total-tokens 5000000 \
   --task crc32 --hw-lang verilog --cost-backend yosys \
   --run-id crc32-r1-001
-
-python3 -m cfubench grade crc32-r1-001 --image cfubench/solver:p2
 ```
 
-`--run-id` is the experiment identifier; use a fresh ID for every repeat. `--hw-lang` and `--cost-backend` default to `spinal` and `yosys`; `--image` is optional and requires the solver image. Without `--image`, `run` uses Bubblewrap and a standalone `opencode`, while `grade --trusted-local` grades on the reviewed host worker. `--max-llm-calls` and `--max-total-tokens` are optional proxy limits (`0` means unlimited). For a different benchmark, only change `--task` and `--run-id`; for a Mini-5 batch, run the same command once per selected task with unique IDs.
+`run-and-grade` requires `--image`; that image is used for both the solver sandbox and the fresh read-only Zone B grading container. To keep the two stages separate, use `python3 -m cfubench run ...` followed by `python3 -m cfubench grade <run-id> --image cfubench/solver:p2` (or `grade --trusted-local` on a reviewed host worker). Without `--image`, `run` uses Bubblewrap and a standalone `opencode`.
+
+`--run-id` is the experiment identifier; use a fresh ID for every repeat. `--hw-lang` and `--cost-backend` default to `spinal` and `yosys`. `--max-llm-calls` and `--max-total-tokens` are optional proxy limits (`0` means unlimited). For a different benchmark, only change `--task` and `--run-id`; for a Mini-5 batch, run the same command once per selected task with unique IDs.
 
 ## Start here
 

@@ -19,9 +19,13 @@ def parser():
     list_cmd = sub.add_parser('list', help='check and list the 19 Embench tasks')
     list_cmd.add_argument('--preset', choices=tuple(embench.PRESETS), default=None,
                           help='list one benchmark preset instead of the full suite')
-    for action in ('prepare', 'run'):
-        cmd = sub.add_parser(action, help='prepare an editable task' if action == 'prepare'
-                             else 'run OpenCode and seal the submission; no host grading')
+    for action in ('prepare', 'run', 'run-and-grade'):
+        help_text = {
+            'prepare': 'prepare an editable task',
+            'run': 'run OpenCode and seal the submission; no host grading',
+            'run-and-grade': 'run OpenCode, seal and grade in a Zone B container',
+        }[action]
+        cmd = sub.add_parser(action, help=help_text)
         cmd.add_argument('--task', required=True, choices=embench.TASKS)
         cmd.add_argument('--hw-lang', choices=embench.LANGUAGES, default='spinal')
         cmd.add_argument('--cost-backend', choices=embench.BACKENDS, default='yosys')
@@ -32,7 +36,7 @@ def parser():
         cmd.add_argument('--vivado-threads', type=int, default=embench.Task.vivado_threads)
         cmd.add_argument('--run-id', default=None)
         cmd.add_argument('--prompt-file', type=Path, help='extra UTF-8 solver instructions')
-        if action == 'run':
+        if action in ('run', 'run-and-grade'):
             cmd.add_argument('--agent', choices=['opencode'], default='opencode')
             cmd.add_argument('--opencode-bin', default='opencode')
             cmd.add_argument('--model', default=None, help='provider/model for a direct --config run')
@@ -44,7 +48,21 @@ def parser():
                              help='host proxy total-token limit (0 = unlimited)')
             cmd.add_argument('--allow-network', action='store_true', help='share host network (open track only)')
             cmd.add_argument('--timeout', type=int, default=1800, help='solve budget in seconds')
-            cmd.add_argument('--image', help='run OpenCode inside this immutable P2 solver image (default: bwrap)')
+            cmd.add_argument(
+                '--image', required=(action == 'run-and-grade'),
+                help=('immutable solver image for solving and Zone B grading'
+                      if action == 'run-and-grade'
+                      else 'run OpenCode inside this immutable P2 solver image (default: bwrap)'))
+        if action == 'run-and-grade':
+            cmd.add_argument('--grade-timeout', type=int, default=3600,
+                             help='total wall-clock limit for the Zone B grading container')
+            cmd.add_argument('--isolated-sim', action=argparse.BooleanOptionalAction, default=None,
+                             help='release the sbt lock before simulation (pilot default: enabled)')
+            cmd.add_argument('--sim-slots', type=int, help='concurrent simulator slots per checkout (1..16)')
+            cmd.add_argument('--sim-wall-seconds', type=int, help='watchdog for the isolated JVM only')
+            cmd.add_argument('--vivado-slots', type=int, help='concurrent Vivado runs per checkout (1..16)')
+            cmd.add_argument('--allow-platform-drift', action='store_true',
+                             help='local debugging only: grade despite a changed platform snapshot')
     cmd = sub.add_parser('repair', help='opt-in multi-round repair/optimize track with bounded J feedback')
     cmd.add_argument('--task', required=True, choices=embench.TASKS)
     cmd.add_argument('--hw-lang', choices=embench.LANGUAGES, default='spinal')
@@ -156,19 +174,23 @@ def run_managed(root: Path, instruction: str, args, cfg=None, platform_repo=None
                            platform_repo=platform_repo, image=image)
 
 
-@contextmanager
-def grade_environment(args):
-    """Map this CLI invocation to the shared worker protocol, including legacy tools."""
-    if args.command != 'grade':
-        yield
-        return
+def _grade_environment_values(args):
     enabled = os.getenv('CFU_ISOLATED_SIM', '1') if args.isolated_sim is None else str(int(args.isolated_sim))
     if enabled not in ('0', '1'):
         raise ValueError('CFU_ISOLATED_SIM must be 0 or 1')
     if enabled == '0' and (args.sim_slots is not None or args.sim_wall_seconds is not None):
         raise ValueError('simulation slot and watchdog flags require isolated simulation')
-    options = {'CFU_ISOLATED_SIM': enabled, 'CFU_SIM_SLOTS': args.sim_slots,
-               'CFU_SIM_WALL_SECONDS': args.sim_wall_seconds, 'CFU_VIVADO_SLOTS': args.vivado_slots}
+    return {'CFU_ISOLATED_SIM': enabled, 'CFU_SIM_SLOTS': args.sim_slots,
+            'CFU_SIM_WALL_SECONDS': args.sim_wall_seconds, 'CFU_VIVADO_SLOTS': args.vivado_slots}
+
+
+@contextmanager
+def grade_environment(args):
+    """Map this CLI invocation to the shared worker protocol, including legacy tools."""
+    if args.command not in ('grade', 'run-and-grade'):
+        yield
+        return
+    options = _grade_environment_values(args)
     previous = {key: os.getenv(key) for key, value in options.items() if value is not None}
     try:
         os.environ.update({key: str(options[key]) for key in previous})
@@ -208,14 +230,22 @@ def dispatch(args):
         return repair.dispatch(args, run_agent=run_managed)
     run_id = args.run_id or uuid4().hex
     root = runs.run_dir(run_id)
-    if args.command in ('prepare', 'run'):
+    if args.command in ('prepare', 'run', 'run-and-grade'):
         task = embench.Task(args.task, args.hw_lang, args.cost_backend, fpga_part=args.fpga_part,
                             target_frequency_mhz=args.target_frequency_mhz, max_yosys_cells=args.max_yosys_cells,
                             eda_timeout=args.eda_timeout, vivado_threads=args.vivado_threads)
         extra = args.prompt_file.read_text(encoding='utf-8') if args.prompt_file else ''
         image = getattr(args, 'image', None)
         recipe = None
-        if args.command == 'run':
+        if args.command in ('run', 'run-and-grade'):
+            if args.command == 'run-and-grade':
+                if not image:
+                    raise ValueError('run-and-grade requires --image')
+                if (isinstance(args.grade_timeout, bool)
+                        or not isinstance(args.grade_timeout, int)
+                        or args.grade_timeout <= 0):
+                    raise ValueError('grade timeout must be a positive integer')
+                _grade_environment_values(args)
             if args.timeout < 1:
                 raise ValueError('timeout must be positive')
             if args.max_llm_calls < 0 or args.max_total_tokens < 0:
@@ -244,7 +274,7 @@ def dispatch(args):
         platform_info = None
         image_id = None
         runtime_image = image
-        if args.command in ('prepare', 'run'):
+        if args.command in ('prepare', 'run', 'run-and-grade'):
             platform_obj = platform_snapshot.ensure_snapshot()
             platform_info = {'manifest_digest': platform_obj.digest}
             if image:
@@ -266,23 +296,32 @@ def dispatch(args):
         print(f'OpenCode run: {run_id}', file=sys.stderr, flush=True)
         run_managed(root, instruction, args, cfg if args.llm_config else None,
                     platform_repo=platform_obj.root, image=runtime_image)
-    if args.command in ('run', 'submit'):
-        if args.command == 'run' and (root / 'submission.json').exists():
+    if args.command in ('run', 'run-and-grade', 'submit'):
+        if args.command in ('run', 'run-and-grade') and (root / 'submission.json').exists():
             receipt = runs.replay(root)[1]
         else:
             receipt = runs.seal(root)
-        return {'run_id': run_id, 'status': 'sealed', 'candidate_digest': receipt['candidate_digest']}
+        if args.command != 'run-and-grade':
+            return {'run_id': run_id, 'status': 'sealed', 'candidate_digest': receipt['candidate_digest']}
     from . import grading
-    with grade_environment(args):
-        if args.command == 'grade' and getattr(args, 'image', None):
-            from . import docker_grade
+    if args.command == 'run-and-grade':
+        from . import docker_grade
+        with grade_environment(args):
             report = docker_grade.grade(
                 root, image=args.image, grade_timeout=args.grade_timeout,
-                allow_platform_drift=getattr(args, 'allow_platform_drift', False),
+                allow_platform_drift=args.allow_platform_drift,
             )
-        else:
-            report = grading.grade(root, execute=args.command == 'grade',
-                                   allow_platform_drift=getattr(args, 'allow_platform_drift', False))
+    else:
+        with grade_environment(args):
+            if args.command == 'grade' and getattr(args, 'image', None):
+                from . import docker_grade
+                report = docker_grade.grade(
+                    root, image=args.image, grade_timeout=args.grade_timeout,
+                    allow_platform_drift=getattr(args, 'allow_platform_drift', False),
+                )
+            else:
+                report = grading.grade(root, execute=args.command == 'grade',
+                                       allow_platform_drift=getattr(args, 'allow_platform_drift', False))
     return {'run_id': run_id, 'result': str(root / (report['evaluation_id'] + '.json')),
             **{key: value for key, value in report.items() if key != 'gates'}}
 

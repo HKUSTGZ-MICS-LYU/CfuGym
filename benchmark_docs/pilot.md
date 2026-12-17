@@ -123,6 +123,15 @@ python3 -m cfubench run --task crc32 --hw-lang verilog --run-id image-demo \
   --image cfubench/solver:p2 --model <provider/model>
 ```
 
+To run, seal and grade in one command, use `run-and-grade`; it requires
+`--image` and uses the same solver image for the read-only Zone B grading
+container:
+
+```bash
+python3 -m cfubench run-and-grade --task crc32 --hw-lang verilog --run-id image-demo \
+  --image cfubench/solver:p2 --model <provider/model> --grade-timeout 1800
+```
+
 The image digest and platform manifest digest are recorded in `task.json` and
 `recipe.json`. At run start the CLI checks that the image's
 `cfubench.platform.manifest_digest` label matches the current platform
@@ -282,6 +291,11 @@ python3 -m cfubench check <run-id>   # validate a sealed submission (static)
 python3 -m cfubench grade <run-id> --trusted-local  # build/simulate/cost
 python3 -m cfubench grade <run-id> --image cfubench/solver:p2  # isolated Zone B
 ```
+
+`run-and-grade` is the convenience path that runs `run`, seals the submitted
+answer and immediately calls `grade --image` in one invocation. The explicit
+`run` and `grade` commands above remain the two-step workflow when a human
+review or a `--trusted-local` host grade is required.
 
 ## Check and grade a sealed answer
 

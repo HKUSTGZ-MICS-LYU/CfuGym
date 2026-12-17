@@ -14,7 +14,7 @@ import unittest
 from unittest import mock
 
 from agents.cfu_design_agent.runtime import source_visibility, tools
-from cfubench import __main__ as cli, broker, embench, grading, opencode, platform_snapshot, runs
+from cfubench import __main__ as cli, broker, docker_grade, embench, grading, opencode, platform_snapshot, runs
 
 
 class PilotTest(unittest.TestCase):
@@ -78,6 +78,59 @@ class PilotTest(unittest.TestCase):
         self.assertEqual(mini['preset'], 'mini')
         self.assertEqual(mini['tasks'], list(embench.MINI_TASKS))
         self.assertEqual(mini['weights'], embench.MINI_WEIGHTS)
+
+    def test_run_and_grade_seals_then_grades_in_one_command(self):
+        platform = self.base / 'platform'
+        platform.mkdir()
+        order = []
+        report = {'evaluation_id': 'bench_cascade', 'status': 'passed',
+                  'candidate_digest': 'sha256:candidate', 'gates': {}}
+        args = cli.parser().parse_args([
+            'run-and-grade', '--task', 'crc32', '--hw-lang', 'verilog',
+            '--model', 'local/fake', '--image', 'cfubench/solver:test',
+            '--run-id', 'cascade-demo', '--grade-timeout', '1800',
+        ])
+
+        def run_agent(root, instruction, round_args, cfg, platform_repo=None, image=None):
+            order.append(('run', root.name))
+
+        def seal(root, *, require_agent=True):
+            order.append(('seal', root.name))
+            return {'candidate_digest': 'sha256:candidate'}
+
+        def grade(root, **kwargs):
+            order.append(('grade', root.name))
+            self.assertEqual(kwargs['image'], 'cfubench/solver:test')
+            self.assertEqual(kwargs['grade_timeout'], 1800)
+            self.assertFalse(kwargs['allow_platform_drift'])
+            return report
+
+        with mock.patch.object(platform_snapshot, 'ensure_snapshot',
+                               return_value=SimpleNamespace(digest='sha256:fixture', root=platform)), \
+             mock.patch.object(opencode, 'docker_image_digest', return_value='sha256:image'), \
+             mock.patch.object(cli, 'run_managed', side_effect=run_agent), \
+             mock.patch.object(runs, 'seal', side_effect=seal), \
+             mock.patch.object(docker_grade, 'grade', side_effect=grade):
+            result = cli.dispatch(args)
+        self.assertEqual(order, [
+            ('run', 'cascade-demo'), ('seal', 'cascade-demo'), ('grade', 'cascade-demo'),
+        ])
+        self.assertEqual(result['run_id'], 'cascade-demo')
+        self.assertEqual(result['status'], 'passed')
+        self.assertEqual(result['result'], str(runs.run_dir('cascade-demo') / 'bench_cascade.json'))
+
+    def test_run_and_grade_requires_image_and_maps_sim_environment(self):
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            cli.parser().parse_args(['run-and-grade', '--task', 'crc32', '--model', 'local/fake'])
+        args = cli.parser().parse_args([
+            'run-and-grade', '--task', 'crc32', '--model', 'local/fake', '--image', 'img',
+            '--sim-slots', '3', '--sim-wall-seconds', '90', '--vivado-slots', '2',
+        ])
+        with mock.patch.dict(os.environ, CFU_SIM_SLOTS='7', CFU_VIVADO_SLOTS='4'):
+            with cli.grade_environment(args):
+                self.assertEqual((os.environ['CFU_ISOLATED_SIM'], os.environ['CFU_SIM_SLOTS'],
+                                  os.environ['CFU_SIM_WALL_SECONDS'], os.environ['CFU_VIVADO_SLOTS']),
+                                 ('1', '3', '90', '2'))
 
     def test_language_and_backend_matrix(self):
         for lang in embench.LANGUAGES:
