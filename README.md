@@ -42,6 +42,7 @@ python3 -m cfubench run-and-grade \
 
 | Goal | Read |
 | --- | --- |
+| Preview or publish the single-submit leaderboard | [Leaderboard and GitHub Pages](leaderboard/README.md) |
 | Explore a real workload | [19 Embench tasks](benchmark_docs/pilot.md#task-set) · [Additional custom workloads outside the pilot](benchmarks/custom/README.md) |
 | Run an optimization loop | [Opt-in repair/optimize track](benchmark_docs/09-repair-track.md) |
 | Reuse checks without starting a model | [CFU modules](agents/README.md) |

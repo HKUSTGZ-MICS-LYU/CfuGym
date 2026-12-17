@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Leaderboard · CfuGym-Bench</title>
+  <link rel="icon" href="assets/mark.svg">
+  <link rel="stylesheet" href="style.css">
+  <script defer src="data.js"></script>
+  <script defer src="app.js"></script>
+</head>
+<body>
+  <header><div class="wrap nav">
+    <a class="brand" href="#leaderboard"><img width="33" src="assets/mark.svg" alt="">CfuGym-Bench</a>
+    <nav>
+      <a href="#leaderboard"><i data-icon="bar"></i>Leaderboard</a>
+      <a href="#benchmarks"><i data-icon="grid"></i>Benchmarks</a>
+      <a href="#methodology"><i data-icon="book"></i>Methodology</a>
+    </nav>
+    <div class="links"><a href="https://github.com/HKUSTGZ-MICS-LYU/CfuGym-Bench" target="_blank" rel="noopener"><img width="19" src="assets/github.svg" alt="GitHub"><span>GitHub</span><i data-icon="external"></i></a>
+    <button id="theme" aria-label="Toggle dark theme"></button></div>
+  </div></header>
+  <main class="wrap">
+    <section class="hero">
+      <div><div class="title"><h1>CFU Leaderboard</h1><span id="demo" hidden title="All results and prices are fictional examples"><i data-icon="flask"></i>Sample data</span></div>
+      <p id="subtitle"></p>
+      <div class="meta"><span><i data-icon="send"></i>Single submit</span><span><i data-icon="chip"></i>Yosys</span><span><i data-icon="tag"></i>v1.0</span></div></div>
+    </section>
+    <section id="board" class="card">
+      <div class="toolbar">
+        <div id="presets" role="group" aria-label="Benchmark suite"></div>
+        <div class="tools">
+          <label class="search"><i data-icon="search"></i><input type="search" id="search" aria-label="Search models" placeholder="Search models…"></label>
+          <button class="control" id="filters" aria-expanded="false" aria-controls="panel"><i data-icon="filter"></i>Filters<span id="count"></span></button>
+          <button class="control" id="export" aria-label="Export CSV" title="Export CSV"><i data-icon="download"></i><span>Export CSV</span></button>
+        </div>
+      </div>
+      <div id="panel" hidden>
+        <label>Agent <select id="agent"></select></label>
+        <label>Hardware language <select id="language"></select></label>
+        <button class="link" id="reset">Clear filters</button>
+      </div>
+      <div id="results"></div>
+    </section>
+    <section id="method" class="card" hidden>
+      <h2>One submission per task</h2>
+      <p>Each model, agent and hardware language configuration gets one sealed answer per Embench task. No repair rounds or best-of-N selection. A pass requires the grader’s integrity and correctness checks, actual CFU execution, at least 1.05× speedup and at most 100,000 Yosys generic cells for the standalone CFU.</p>
+      <h2>CFU Score</h2>
+      <div class="formula">100 × (1 − 1 / speedup) / (1 + cells / 100,000)</div>
+      <p>Speedup is reference cycles divided by CFU cycles. A 2× speedup saves half the cycles. With 10,000 cells this earns 45.45 points. Failed, invalid, timed-out or missing submissions earn zero. Infrastructure errors require a replay before ranking.</p>
+      <h2>Full and Mini</h2>
+      <p>Full averages all 19 scores equally. Mini averages five scores using historical stratum weights: <span id="weights"></span>. Weights affect only the score, not costs or pass counts. Ranks are computed separately before filtering.</p>
+      <p>Pass@1 shows passes out of all tasks. Speedup is the geometric mean and cells the median across passed tasks only. Neither number alone measures coverage.</p>
+      <h2>Inference costs</h2>
+      <p>Total cost includes failed attempts. We multiply uncached input, cached input and output tokens by their respective USD rates per million tokens. Cost per bench divides the total by the number of tasks. Missing rates or usage yield N/A, not zero. Dollar costs never affect CFU Score.</p>
+      <p id="notice">Sample data is synthetic. These values are not measured model results or provider prices.</p>
+    </section>
+    <noscript>Enable JavaScript to view the interactive results.</noscript>
+  </main>
+  <footer class="wrap"><span>CfuGym-Bench · Embench</span><span id="disclaimer"></span></footer>
+  <dialog id="detail" aria-labelledby="detail-name"><div class="dialog-head"><div id="identity"></div><button id="close" aria-label="Close details"><i data-icon="close"></i></button></div><div id="breakdown"></div></dialog>
+</body>
+</html>

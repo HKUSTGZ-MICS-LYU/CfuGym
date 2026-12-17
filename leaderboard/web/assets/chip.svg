@@ -1,0 +1,42 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 570 218" fill="none">
+  <defs>
+    <pattern id="dots" width="16" height="16" patternUnits="userSpaceOnUse"><circle cx="1" cy="1" r=".9" fill="#8b9df9" opacity=".48"/></pattern>
+    <radialGradient id="fade"><stop offset=".45" stop-color="white"/><stop offset="1" stop-color="white" stop-opacity="0"/></radialGradient>
+    <mask id="mask"><ellipse cx="306" cy="111" rx="313" ry="129" fill="url(#fade)"/></mask>
+    <linearGradient id="face" x2="1" y2=".4"><stop stop-color="#889dff"/><stop offset=".52" stop-color="#556aff"/><stop offset="1" stop-color="#3444da"/></linearGradient>
+    <linearGradient id="edge"><stop stop-color="#3e56ee"/><stop offset=".48" stop-color="#566bff"/><stop offset=".5" stop-color="#273bc4"/><stop offset="1" stop-color="#192fbc"/></linearGradient>
+    <linearGradient id="pin" x2="0" y2="1"><stop stop-color="#97abff"/><stop offset=".52" stop-color="#f4faff"/><stop offset=".57" stop-color="#9eaaff"/><stop offset="1" stop-color="#5667ea"/></linearGradient>
+    <filter id="blur" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="9"/></filter>
+    <g id="wires" stroke="#92a6ff" stroke-width="1.2" stroke-linejoin="round">
+      <path d="M-67 0h-65l-34-19h-102m212 12h-65l-47-26h-46l-32-18h-66M-66-14h-42l-66-37h-38m159 29h-43l-66-38h-43l-30-17h-60M-51-30h-30l-76-44h-24m130 36-73-43h-23l-45-26M-29-41l-95-55v-13M-20-46l-76-44v-22M-7-48l-69-40"/>
+      <path d="M-82 7h-61l-31-17h-65m163 24h-80l-30-17h-34l-34 19h-65M-79 21h-62l-35 20h-78l-43 24M-71 28h-60l-36 21h-25l-23 13h-55M-59 35h-54l-51 29h-23l-74 43M-52 42h-49l-71 41h-22M-41 49h-48l-94 54M-24 56h-52l-46 26v13l-29 16M-13 62h-45l-50 29m104-22h-45l-47 27v25M-3 77h-35l-64 38"/>
+      <path stroke="#526aff" stroke-width="1.8" d="M-76 14h-80l-30-17h-34m158-19h-34l-66-38h-43M-52 42h-49l-71 41"/>
+      <g fill="#f8faff" stroke-width="1.5">
+        <circle cx="-212" cy="-51" r="3"/><circle cx="-181" cy="-74" r="3"/><circle cx="-239" cy="-10" r="3"/><circle cx="-192" cy="49" r="3"/><circle cx="-108" cy="91" r="3"/><circle cx="-76" cy="-88" r="3"/>
+      </g>
+      <g fill="#526aff" stroke="none"><circle cx="-220" cy="-3" r="3.5"/><circle cx="-205" cy="-60" r="3.5"/><circle cx="-172" cy="83" r="3.5"/><circle cx="-187" cy="64" r="2.4"/><circle cx="-147" cy="-81" r="2.4"/></g>
+    </g>
+    <path id="pin1" d="m0 0-12 7v6l-6 3v3l5 3 7-4v-6l12-7V3Z" fill="url(#pin)" stroke="#5d71f5" stroke-width=".7"/>
+    <g id="pins"><use xlink:href="#pin1"/><use xlink:href="#pin1" x="10" y="5.6"/><use xlink:href="#pin1" x="20" y="11.2"/><use xlink:href="#pin1" x="30" y="16.8"/></g>
+    <g id="row"><use xlink:href="#pins" x="-89" y="6"/><use xlink:href="#pins" x="-49" y="28.4"/></g>
+    <path id="plate" d="M-98-4-7-55Q0-59 7-55L98-4Q105 0 98 4L7 55Q0 59-7 55L-98 4Q-105 0-98-4Z"/>
+    <path id="side" d="M-101.5 0v14q0 2 3.5 4l91 51q7 4 14 0l91-51q3.5-2 3.5-4V0Z" fill="url(#edge)"/>
+  </defs>
+  <g mask="url(#mask)">
+    <path fill="url(#dots)" d="M0 0h570v218H0z"/>
+    <g transform="translate(305 108)"><use xlink:href="#wires"/><use xlink:href="#wires" transform="scale(-1 1)"/></g>
+  </g>
+  <g transform="translate(305 106)">
+    <use xlink:href="#plate" y="23" fill="#3c4dce" opacity=".48" filter="url(#blur)"/>
+    <use xlink:href="#row"/><use xlink:href="#row" transform="scale(-1 1)"/>
+    <use xlink:href="#side" y="-6"/>
+    <use xlink:href="#plate" y="-6" fill="#aabaff" stroke="#e9f2ff" stroke-width="2"/>
+    <use xlink:href="#plate" y="-10" fill="#4759e1" stroke="#f7faff"/>
+    <g transform="translate(0 -25) scale(.92)">
+      <use xlink:href="#side"/><use xlink:href="#plate" fill="url(#face)" stroke="#c4d2ff" stroke-width="2"/>
+      <use xlink:href="#plate" transform="scale(.87)" stroke="#bccbff"/>
+      <circle cx="-71" r="2.6" fill="#dbe3ff"/>
+      <text transform="matrix(.86 -.48 .86 .48 0 0)" y="12" text-anchor="middle" font-family="Arial,sans-serif" font-weight="bold" font-size="36" fill="white">CFU</text>
+    </g>
+  </g>
+</svg>

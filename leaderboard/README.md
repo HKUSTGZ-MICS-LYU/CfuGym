@@ -1,0 +1,80 @@
+# CfuGym-Bench leaderboard
+
+Static, client-side viewer for reviewed **single-submit, Yosys** results. Without a
+`leaderboard/results.json` input the builder generates **fictional sample data**
+for both suites. Model names identify UI examples, not measured rankings.
+
+## Local preview
+
+From the repository root, with Python 3.12:
+
+```sh
+python3 -m pip install PyYAML typing-extensions
+python3 -m unittest leaderboard.test_build
+python3 -m leaderboard.build
+python3 -m http.server 8000 --bind 127.0.0.1 --directory leaderboard/_site
+```
+
+Open <http://127.0.0.1:8000/> or open the generated `index.html` directly.
+Rerun the builder after changes. No submodules, model credentials, npm build,
+inference or simulation required. All browser assets are local.
+
+## GitHub Pages
+
+1. Merge into the default branch (`agent_v2` in this checkout). The
+   [publish workflow](../.github/workflows/leaderboard.yml) builds on relevant
+   pushes. You can also run **Actions → Publish leaderboard → Run workflow**
+   on the default branch. Allow Actions to write repository contents.
+2. Once `gh-pages` exists, choose **Settings → Pages → Deploy from a branch →
+   gh-pages → / (root)** and save. Keep the branch source used for ScalaDoc;
+   the workflow writes only the `leaderboard/` subdirectory, not the root.
+3. Check `https://<owner>.github.io/<repo>/leaderboard/` after Pages builds.
+   For this repository: <https://hkustgz-mics-lyu.github.io/CfuGym-Bench/leaderboard/>.
+
+## Replace samples with reviewed summaries
+
+Add `leaderboard/results.json` with `full` and/or `mini` arrays. An omitted
+suite is empty, never filled with samples. For an editable **synthetic** example
+print `python3 -c 'import json; from leaderboard.build import samples; print(json.dumps(samples(), indent=2))'`.
+Do not publish this example as real data. Each array item has this shape
+(only one task shown; all tasks in the [preset](../cfubench/embench.py) are required):
+
+```json
+{
+  "model": "Model version",
+  "agent": "Agent version",
+  "language": "verilog",
+  "prices": {"input": 2, "cached": 0.5, "output": 8},
+  "results": {
+    "nettle-sha256": {
+      "status": "passed",
+      "reference_cycles": 200000,
+      "cfu_cycles": 100000,
+      "num_cells": 10000,
+      "usage": {"input_tokens": 150000, "cached_input_tokens": 20000, "output_tokens": 12000}
+    }
+  }
+}
+```
+
+Only publish sanitized summaries. Never commit workspaces, raw grade reports,
+prompts, secrets or logs. This is **not** a grader: the maintainer must verify
+one sealed attempt per task, the same platform, image, budgets and protocol,
+and exclude local drift, Vivado, repair and optimize runs before export.
+
+- Use `status` from the final grade, cycles from `gates.sim` and `num_cells`
+  from `gates.cost`. A pass needs ≥1.05× and ≤100,000 cells. `failed`, `invalid`,
+  `timeout` and `no_submission` earn zero; resolve infrastructure errors first.
+- Use proxy `usage` including cached tokens in the input total; `prices` are
+  snapshot USD per million tokens. Omit unknown prices or usage for **N/A**.
+  Include failed attempts. Full averages 19 scores; Mini uses stratum weights
+  for scores only. Costs always sum the actual tasks. See Methodology in the UI.
+- CSV exports the current filtered rows, one line per task with repeated suite
+  aggregates. Sum `task_cost_usd`, not the repeated aggregate `cost` column.
+
+## Assets
+
+Inter Latin variable font via Fontsource ([OFL](web/assets/inter-license.txt));
+model marks from [Lobe Icons](https://github.com/lobehub/lobe-icons)
+([MIT](web/assets/icons-license.txt)); GitHub mark from
+[Simple Icons](https://simpleicons.org/) (CC0). Trademarks belong to their owners.

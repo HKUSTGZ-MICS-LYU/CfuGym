@@ -1,5 +1,7 @@
 name: "Push scaladoc on gh-pages"
 
+concurrency: gh-pages-branch
+
 on:
   push:
     branches:
