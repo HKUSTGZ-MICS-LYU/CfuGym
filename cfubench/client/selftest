@@ -217,9 +217,12 @@ def _restore_platform_sources():
     if restored:
         sample = ", ".join(restored[:5])
         suffix = "..." if len(restored) > 5 else ""
-        _log(f"restored {len(restored)} platform source file(s): {sample}{suffix}")
+        _log(
+            f"discarded solver modification(s) to {len(restored)} platform "
+            f"source file(s) (restored from /platform/repo): {sample}{suffix}"
+        )
     if removed:
-        _log(f"removed {removed} extra file(s) from the staged platform tree")
+        _log(f"discarded {removed} extra file(s) from the staged platform tree")
 
 
 def _copy_tree_sources(source, target):
