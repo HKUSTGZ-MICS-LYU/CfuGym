@@ -697,6 +697,107 @@ class LlmProxy:
             out["stream_options"] = stream_opts
         return out
 
+    def _budget_notice(self) -> str | None:
+        """Build a host-injected reminder when a token threshold is crossed."""
+        limit = int(self.budget.max_total_tokens or 0)
+        if limit <= 0:
+            return None
+        with self._lock:
+            used = int(self._totals.total_tokens)
+        if used >= limit:
+            return None
+        remaining = limit - used
+        if remaining * 100 <= 10 * limit:
+            level = 10
+        elif remaining * 100 <= 25 * limit:
+            level = 25
+        elif remaining * 100 <= 50 * limit:
+            level = 50
+        else:
+            return None
+        return (
+            "[cfubench host budget reminder] "
+            f"Remaining token budget is at or below the {level}% threshold. "
+            "This is a host-injected context notice, not a user request. "
+            "Prioritize converging: avoid repeated exploratory runs, keep only essential checks, "
+            "and call `bench submit` once a valid candidate is ready. "
+            "Do not hard-code expected results or weaken verification."
+        )
+
+    def _inject_budget_notice(self, payload: dict[str, Any], kind: str) -> dict[str, Any]:
+        notice = self._budget_notice()
+        if not notice:
+            return payload
+        marker = "[cfubench host budget reminder]"
+        result = dict(payload)
+        if kind == "chat":
+            messages = result.get("messages")
+            if not isinstance(messages, list) or not messages:
+                return payload
+            messages = list(messages)
+            system_index = next(
+                (index for index, message in enumerate(messages)
+                 if isinstance(message, dict) and message.get("role") in ("system", "developer")),
+                None,
+            )
+            if system_index is None:
+                messages.insert(0, {"role": "system", "content": notice})
+                result["messages"] = messages
+                return result
+            message = dict(messages[system_index])
+            content = message.get("content")
+            if isinstance(content, str):
+                if marker in content:
+                    return payload
+                message["content"] = content + "\n\n" + notice
+            elif isinstance(content, list):
+                if any(isinstance(part, dict) and marker in str(part.get("text", ""))
+                       for part in content):
+                    return payload
+                message["content"] = [*content, {"type": "text", "text": notice}]
+            elif content is None:
+                message["content"] = notice
+            else:
+                return payload
+            messages[system_index] = message
+            result["messages"] = messages
+            return result
+        if kind == "anthropic":
+            messages = result.get("messages")
+            if not isinstance(messages, list) or not messages:
+                return payload
+            system = result.get("system")
+            if isinstance(system, str):
+                if marker in system:
+                    return payload
+                result["system"] = system + "\n\n" + notice
+            elif isinstance(system, list):
+                if any(isinstance(part, dict) and marker in str(part.get("text", ""))
+                       for part in system):
+                    return payload
+                result["system"] = [*system, {"type": "text", "text": notice}]
+            elif system is None:
+                result["system"] = notice
+            else:
+                return payload
+            return result
+        if kind == "responses":
+            raw_input = result.get("input")
+            if not ((isinstance(raw_input, str) and raw_input.strip())
+                    or (isinstance(raw_input, list) and raw_input)):
+                return payload
+            instructions = result.get("instructions")
+            if isinstance(instructions, str):
+                if marker in instructions:
+                    return payload
+                result["instructions"] = instructions + "\n\n" + notice
+            elif instructions is None:
+                result["instructions"] = notice
+            else:
+                return payload
+            return result
+        return payload
+
     def _apply_locked_responses_params(self, payload: dict[str, Any]) -> dict[str, Any]:
         out = dict(payload)
         out["model"] = self.target_model
@@ -811,7 +912,7 @@ class LlmProxy:
         return 404, "application/json", json.dumps({"error": {"message": f"unsupported path: {path}"}}).encode("utf-8")
 
     def _handle_chat(self, body: dict[str, Any]) -> tuple[int, str, bytes]:
-        payload = self._apply_locked_chat_params(body)
+        payload = self._inject_budget_notice(self._apply_locked_chat_params(body), "chat")
         stream = bool(payload.get("stream"))
         req_id = self._audit_request(payload, endpoint="chat", client_api="chat")
         try:
@@ -842,7 +943,9 @@ class LlmProxy:
 
     def _handle_responses(self, body: dict[str, Any]) -> tuple[int, str, bytes]:
         if not self._responses_unsupported:
-            payload = self._apply_locked_responses_params(body)
+            payload = self._inject_budget_notice(
+                self._apply_locked_responses_params(body), "responses"
+            )
             stream = bool(payload.get("stream"))
             pinned = self.cfg.get("api_mode") == "responses"
             req_id = self._audit_request(payload, endpoint="responses", client_api="responses") if pinned else None
@@ -884,7 +987,9 @@ class LlmProxy:
 
         # Translate `/v1/responses` -> upstream `/chat/completions` (non-streaming upstream -> JSON or SSE).
         wants_stream = bool(body.get("stream"))
-        chat_payload = self._apply_locked_chat_params(_chat_to_responses_request(body))
+        chat_payload = self._inject_budget_notice(
+            self._apply_locked_chat_params(_chat_to_responses_request(body)), "chat"
+        )
         chat_payload["stream"] = False
         chat_payload.pop("stream_options", None)
         req_id = self._audit_request(chat_payload, endpoint="chat", client_api="responses")
@@ -913,7 +1018,9 @@ class LlmProxy:
 
     def _handle_anthropic(self, body: dict[str, Any]) -> tuple[int, str, bytes]:
         if self.is_anthropic_upstream:
-            payload = self._apply_locked_anthropic_params(body)
+            payload = self._inject_budget_notice(
+                self._apply_locked_anthropic_params(body), "anthropic"
+            )
             stream = bool(payload.get("stream"))
             req_id = self._audit_request(payload, endpoint="chat", client_api="anthropic")
             try:
@@ -943,7 +1050,9 @@ class LlmProxy:
 
         # Translate Anthropic `/v1/messages` -> OpenAI `/chat/completions`
         wants_stream = bool(body.get("stream"))
-        chat_payload = self._apply_locked_chat_params(_anthropic_to_chat_request(body))
+        chat_payload = self._inject_budget_notice(
+            self._apply_locked_chat_params(_anthropic_to_chat_request(body)), "chat"
+        )
         chat_payload["stream"] = False
         chat_payload.pop("stream_options", None)
         req_id = self._audit_request(chat_payload, endpoint="chat", client_api="anthropic")

@@ -213,3 +213,71 @@ echo '{"type":"finish"}'
             with self.assertRaisesRegex(RuntimeError, "LLM budget exhausted: max_total_tokens"):
                 cli.run_with_proxy(root, "instruction", args, cfg)
         publish.assert_called_once()
+
+    def test_proxy_injects_budget_reminders_at_half_quarter_and_tenth(self):
+        cfg = llm_config.load_config(self.base, str(self.config))
+        proxy = llm_proxy.LlmProxy(
+            llm_cfg=cfg, budget=llm_proxy.BudgetPolicy(max_total_tokens=100),
+            listen_tcp=("127.0.0.1", 0), client_token="local-token",
+        )
+        with proxy:
+            port = proxy.bound_address[1]
+
+            def post():
+                conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+                conn.request(
+                    "POST", "/v1/chat/completions",
+                    body=json.dumps({"model": "x", "messages": [{"role": "user", "content": "hi"}]}),
+                    headers={"Content-Type": "application/json",
+                             "Authorization": "Bearer local-token"},
+                )
+                response = conn.getresponse()
+                response.read()
+                conn.close()
+                return response.status
+
+            for _ in range(4):
+                self.assertEqual(post(), 200)
+            self.assertEqual(len(FakeUpstream.requests), 4)
+            self.assertNotIn("host budget reminder",
+                             FakeUpstream.requests[-1]["body"]["messages"][-1]["content"])
+            self.assertEqual(post(), 200)
+            self.assertIn("50% threshold",
+                          FakeUpstream.requests[-1]["body"]["messages"][0]["content"])
+            self.assertEqual(post(), 200)
+            self.assertIn("50% threshold",
+                          FakeUpstream.requests[-1]["body"]["messages"][0]["content"])
+            self.assertEqual(post(), 200)
+            self.assertIn("25% threshold",
+                          FakeUpstream.requests[-1]["body"]["messages"][0]["content"])
+            self.assertEqual(post(), 200)
+            self.assertIn("10% threshold",
+                          FakeUpstream.requests[-1]["body"]["messages"][0]["content"])
+            self.assertEqual(post(), 429)
+
+    def test_budget_notice_injection_handles_responses_and_anthropic_payloads(self):
+        cfg = llm_config.load_config(self.base, str(self.config))
+        proxy = llm_proxy.LlmProxy(
+            llm_cfg=cfg, budget=llm_proxy.BudgetPolicy(max_total_tokens=100),
+            listen_tcp=("127.0.0.1", 0), client_token="local-token",
+        )
+        proxy._totals.total_tokens = 60
+        anthropic = proxy._inject_budget_notice(
+            {"messages": [{"role": "user", "content": "hi"}]}, "anthropic"
+        )
+        self.assertEqual(len(anthropic["messages"]), 1)
+        self.assertIn("host budget reminder", anthropic["system"])
+        responses = proxy._inject_budget_notice({"input": "hi"}, "responses")
+        self.assertIn("host budget reminder", responses["instructions"])
+        chat = proxy._inject_budget_notice(
+            {"messages": [
+                {"role": "system", "content": "base system"},
+                {"role": "user", "content": "hi"},
+            ]}, "chat"
+        )
+        self.assertEqual(len(chat["messages"]), 2)
+        self.assertIn("base system", chat["messages"][0]["content"])
+        self.assertIn("host budget reminder", chat["messages"][0]["content"])
+        self.assertEqual(
+            proxy._inject_budget_notice({"messages": []}, "chat"), {"messages": []}
+        )

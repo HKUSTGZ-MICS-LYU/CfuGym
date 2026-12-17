@@ -180,6 +180,15 @@ without the per-run token. Optional `--max-llm-calls` and `--max-total-tokens`
 limit proxy usage; `0` means unlimited. Host-side call/token totals are written
 to `llm_usage.json` even when the solver fails or times out. The secret-free
 recipe records the model, endpoint host and whether a key was configured.
+When `--max-total-tokens` is set, the proxy injects a host-authored context
+notice into the request's system/instructions field at the 50%, 25% and 10%
+remaining-budget thresholds; the notice states the crossed threshold and asks
+the solver to converge and submit instead of continuing repeated exploration.
+The text is static within each threshold band so it does not invalidate the
+prefix cache on every request. It is not appended as a second user turn, so
+provider message-ordering rules are preserved. The notice is re-injected on
+later requests while the budget remains below the current threshold, because
+the solver client does not retain proxy-injected messages in its own history.
 
 ### Direct OpenCode config (no host key)
 
