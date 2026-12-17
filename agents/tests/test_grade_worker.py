@@ -38,6 +38,8 @@ class GradeWorkerTest(unittest.TestCase):
         ))
         self.assertIn("huffbench_harness.c", cfu[cfu.index("compile") - 3])
         self.assertTrue(any("-DUSE_AGENT_CFU" in item for item in cfu))
+        self.assertIn("-mno-relax", " ".join(reference))
+        self.assertIn("-DUSE_GP", " ".join(reference))
         self.assertIn("set Compile/unmanagedSourceDirectories", " ".join(
             grade_worker._overlay_settings(job, "agents/generated/grade/workspace/design")))
         verilog = dict(job, hw_lang="verilog")
@@ -213,6 +215,90 @@ class JudgeTest(unittest.TestCase):
         observations["steps"]["reference_sim"]["status"] = "failed"
         result = docker_grade.judge(self.task, self.job, self.out, observations=observations)
         self.assertEqual(result["status"], "infra_error")
+
+    def test_judge_distinguishes_reference_step_and_timeout_failures(self):
+        for step, status_key, expected in (
+            ("reference_sw", "failed", "reference_sw_failed"),
+            ("reference_sw", "timeout", "reference_sw_timeout"),
+            ("reference_sim", "failed", "reference_sim_failed"),
+            ("reference_sim", "timeout", "reference_sim_timeout"),
+        ):
+            with self.subTest(step=step, status_key=status_key):
+                observations = self.observations()
+                observations["steps"][step] = {
+                    "status": status_key, "returncode": 1,
+                    "timed_out": status_key == "timeout", "elapsed_ms": 12,
+                }
+                result = docker_grade.judge(
+                    self.task, self.job, self.out, observations=observations
+                )
+                gate = result["gates"]["reference"]
+                self.assertEqual((result["status"], result["reason"]),
+                                 ("infra_error", expected))
+                self.assertEqual(gate["failed_step"], step)
+                self.assertEqual(gate["reason"], expected)
+                self.assertIn("reference_sw", gate["steps"])
+
+    def test_persist_grade_logs_keeps_bounded_failure_evidence(self):
+        root = self.base / "run"
+        out_dir = self.base / "out"
+        base_dir = self.base / "temp"
+        (out_dir / "logs").mkdir(parents=True)
+        base_dir.mkdir()
+        observations = self.observations()
+        observations["reference"]["stdout_tail"] += "reference failure line\n"
+        (out_dir / "observations.json").write_text(json.dumps(observations))
+        (out_dir / "logs/reference_sim.log").write_text("simulation failed\n")
+        (base_dir / "worker.stderr").write_text("worker stderr\n")
+        report = {}
+        docker_grade._persist_grade_logs(
+            root, "bench_unit", out_dir, base_dir, observations, report
+        )
+        dest = root / "grade_logs" / "bench_unit"
+        self.assertTrue((dest / "observations.json").is_file())
+        self.assertEqual((dest / "logs/reference_sim.log").read_text(),
+                         "simulation failed\n")
+        self.assertEqual((dest / "worker.stderr").read_text(), "worker stderr\n")
+        self.assertIn("reference failure line", report["reference_log_tail"])
+        self.assertEqual(report["grade_logs"], str(dest))
+
+    def test_worker_reference_only_needs_no_candidate_directories(self):
+        platform = self.base / "platform"
+        platform.mkdir()
+        (platform / "build.sbt").write_text("// platform\n")
+        input_dir = self.base / "input"
+        (input_dir / "reference/src").mkdir(parents=True)
+        (input_dir / "reference/embench_main.c").write_text("int main(void){return 0;}\n")
+        (input_dir / "job.json").write_text(json.dumps({
+            "schema": "grade-input/1", "task": "crc32", "hw_lang": "verilog",
+            "cost_backend": "yosys", "target_frequency_mhz": 100.0,
+            "max_yosys_cells": 100000, "eda_timeout": 60,
+            "march": "rv32imc_zicsr_zifencei", "verification": "bench_verify",
+            "reference_only": True,
+            "gen_flags": ["--mico-agent-cfu"],
+            "datapath_flags": [], "reference_cflags": ["-DEMBENCH_NAME=crc32"],
+            "cfu_cflags": ["-DEMBENCH_NAME=crc32", "-DUSE_AGENT_CFU"],
+            "c_defines": ["-DEMBENCH_NAME=crc32"], "expected_design_files": [],
+            "extra_support_c": [], "export_soc_rtl": False,
+        }))
+        calls = []
+
+        def fake_step(name, argv, *, cwd, timeout, out_dir, scratch_dir, env):
+            calls.append(name)
+            nt = "CFU_AGENT_PROFILE crc32=1000\nEMBENCH_VERIFY_PASS benchmark=crc32 verify=1 result=42\n"
+            return ({"status": "ok", "returncode": 0, "timed_out": False,
+                     "elapsed_ms": 1, "log_relpath": f"logs/{name}.log",
+                     "log_truncated": False}, nt)
+
+        with mock.patch.object(grade_worker, "_run_step", side_effect=fake_step):
+            observations = grade_worker.run_worker(
+                input_dir=input_dir, out_dir=self.base / "out",
+                platform_dir=platform, scratch_dir=self.base / "scratch",
+                home_dir=self.base / "home",
+            )
+        self.assertEqual(calls, ["reference_sw", "reference_sim"])
+        self.assertEqual(observations["reference"]["verify_line"]["verify"], 1)
+        self.assertEqual(observations["reference"]["profile_cycles"], 1000)
 
     def test_judge_rejects_non_object_observations_and_negative_cells(self):
         self.assertEqual(docker_grade.judge(self.task, self.job, self.out, observations=[]),

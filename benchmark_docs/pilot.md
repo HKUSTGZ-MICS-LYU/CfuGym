@@ -106,6 +106,23 @@ defaults to 12 GiB memory and 8 CPUs, so size `--jobs` for the host (or set
 sends SIGINT to active children with a grace period, then cleans up and writes
 a partial `cancelled: true` summary.
 
+Before starting a benchmark batch, run the no-LLM reference baseline gate:
+
+```bash
+python3 -m cfubench check-baseline --preset mini --hw-lang verilog \
+  --image cfubench/solver:p2
+```
+
+It prepares a private reference workspace, runs the same Zone B reference
+software build and scalar simulation as grading, and requires `reference_sw`
+and `reference_sim` to succeed with `EMBENCH_VERIFY_PASS` and positive cycles
+for every task. It never invokes a model or starts candidate grading. Failures
+are split into `reference_sw_failed` / `reference_sw_timeout` and
+`reference_sim_failed` / `reference_sim_timeout`; observations and bounded
+per-step logs are retained under `agents/generated/cfubench/<batch>-baseline/`.
+Run it again after any platform, patcher, toolchain or image change, and do not
+start a scored batch until all selected tasks pass.
+
 ## Option A: edit by hand
 
 ```bash

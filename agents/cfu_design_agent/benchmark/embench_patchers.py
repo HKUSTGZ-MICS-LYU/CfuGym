@@ -395,6 +395,7 @@ class TarfindSetupPatcher(BenchmarkPatcher):
     """Move synthetic archive creation out of the timed tarfind search loop."""
 
     patch_id = "tarfind_setup_isolation"
+    version = 2
     benchmark = "tarfind"
 
     def apply(self, sources: dict[str, str]) -> BenchmarkPatchResult:
@@ -444,17 +445,20 @@ class TarfindSetupPatcher(BenchmarkPatcher):
         )
         free_old = "\tfree_beebs(hdr);"
         free_new = "\t/* Archive is owned by initialise_benchmark(). */"
-        if init_old not in text or body_old not in text or free_old not in text:
+        heap_old = "static char _Alignas(_Alignof(tar_header_t)) heap[HEAP_SIZE]; "
+        heap_new = "static char _Alignas(void *) heap[HEAP_SIZE]; "
+        if (init_old not in text or body_old not in text or free_old not in text
+                or heap_old not in text):
             return BenchmarkPatchResult(dict(sources))
-        updated = _replace_once(
-            _replace_once(_replace_once(text, init_old, init_new), body_old, body_new),
-            free_old,
-            free_new,
-        )
+        updated = _replace_once(text, heap_old, heap_new)
+        updated = _replace_once(updated, init_old, init_new)
+        updated = _replace_once(updated, body_old, body_new)
+        updated = _replace_once(updated, free_old, free_new)
         result = dict(sources)
         result[filename] = updated
         return BenchmarkPatchResult(result, notes=[
-            "tarfind_setup_isolation: moved archive creation (init_heap/memset/rand_beebs) into initialise_benchmark()"
+            "tarfind_setup_isolation: moved archive creation (init_heap/memset/rand_beebs) into initialise_benchmark()",
+            "tarfind_setup_isolation: aligned the benchmark heap to pointer alignment",
         ])
 
 

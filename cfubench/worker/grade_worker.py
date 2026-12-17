@@ -243,9 +243,16 @@ def software_command(job, cfg_rel, config):
     includes = f"{rel}/support {rel}/board {rel}/include"
     flags = list(job.get("reference_cflags" if config == "reference" else "cfu_cflags",
                          job.get("c_defines", [])))
+    for required in ("-mno-relax", "-DUSE_GP"):
+        if required not in flags:
+            flags.append(required)
     if not any(item.startswith("--specs=") for item in flags):
         if any(Path("/usr/lib/gcc/riscv64-unknown-elf").glob("*/picolibc.specs")):
             flags.append("--specs=picolibc.specs")
+            # The platform Makefile passes its linker script through -Wl,-T,
+            # which picolibc.specs does not recognize; without a top-level -T
+            # it also injects -Tpicolibc.ld and merges two memory maps.
+            flags += ["-T", "/dev/null"]
     return [
         "make", "-C", "sw", "TARGET=vexii_soc", f"MARCH={job['march']}",
         "NO_INLINE=0", f"MAIN={rel}/embench_main", f"BUILD={rel}/build",
@@ -317,10 +324,12 @@ def run_worker(input_dir=INPUT, out_dir=OUT, platform_dir=PLATFORM,
     cfu_rtl_rel = (workspace / "cfu_rtl").as_posix()
     ref_rel = (workspace / f"embench_{task}" / "reference").as_posix()
     cfu_rel = (workspace / f"embench_{task}" / "cfu").as_posix()
-    _copy_tree(input_dir / "design", repo / design_rel)
+    reference_only = bool(job.get("reference_only"))
     _copy_tree(input_dir / "reference", repo / ref_rel)
-    _copy_tree(input_dir / "cfu", repo / cfu_rel)
-    for rel in (ref_rel, cfu_rel):
+    if not reference_only:
+        _copy_tree(input_dir / "design", repo / design_rel)
+        _copy_tree(input_dir / "cfu", repo / cfu_rel)
+    for rel in (ref_rel,) if reference_only else (ref_rel, cfu_rel):
         (repo / rel / "include").mkdir(parents=True, exist_ok=True)
     (repo / soc_rel).mkdir(parents=True, exist_ok=True)
 
@@ -382,6 +391,8 @@ def run_worker(input_dir=INPUT, out_dir=OUT, platform_dir=PLATFORM,
                                  str(scratch_dir / "sim_reference")})
         observations["reference"] = parse_output(text, task)
         if not ok:
+            return finish()
+        if reference_only:
             return finish()
         # The remaining steps execute untrusted candidate Scala/Python. Never
         # leave reference results or logs readable by that code.

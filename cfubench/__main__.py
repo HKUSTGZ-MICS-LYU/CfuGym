@@ -108,6 +108,27 @@ def parser():
     bench.add_argument('--vivado-slots', type=int, help='concurrent Vivado runs per checkout (1..16)')
     bench.add_argument('--allow-platform-drift', action='store_true',
                        help='local debugging only: allow a changed platform snapshot')
+    baseline = sub.add_parser(
+        'check-baseline', help='run no-LLM reference build and simulation checks'
+    )
+    baseline_selection = baseline.add_mutually_exclusive_group()
+    baseline_selection.add_argument('--preset', choices=('full', 'mini'), default=None,
+                                    help='benchmark preset (default: mini)')
+    baseline_selection.add_argument('--tasks', default=None,
+                                    help='comma-separated task names (overrides the preset)')
+    baseline.add_argument('--batch-id', default=None,
+                          help='explicit baseline batch ID')
+    baseline.add_argument('--hw-lang', choices=embench.LANGUAGES, default='verilog')
+    baseline.add_argument('--cost-backend', choices=embench.BACKENDS, default='yosys')
+    baseline.add_argument('--fpga-part', default=embench.Task.fpga_part)
+    baseline.add_argument('--target-frequency-mhz', type=float, default=embench.Task.target_frequency_mhz)
+    baseline.add_argument('--max-yosys-cells', type=int, default=embench.Task.max_yosys_cells)
+    baseline.add_argument('--eda-timeout', type=int, default=embench.Task.eda_timeout)
+    baseline.add_argument('--vivado-threads', type=int, default=embench.Task.vivado_threads)
+    baseline.add_argument('--image', default='cfubench/solver:p2',
+                          help='toolchain image for the reference worker (default: cfubench/solver:p2)')
+    baseline.add_argument('--timeout', type=int, default=600,
+                          help='per-reference-step timeout in seconds (default 600)')
     cmd = sub.add_parser('repair', help='opt-in multi-round repair/optimize track with bounded J feedback')
     cmd.add_argument('--task', required=True, choices=embench.TASKS)
     cmd.add_argument('--hw-lang', choices=embench.LANGUAGES, default='spinal')
@@ -276,6 +297,9 @@ def dispatch(args):
     if args.command == 'benchmark':
         from . import benchmark
         return benchmark.dispatch(args)
+    if args.command == 'check-baseline':
+        from . import baseline
+        return baseline.dispatch(args)
     run_id = args.run_id or uuid4().hex
     root = runs.run_dir(run_id)
     if args.command in ('prepare', 'run', 'run-and-grade'):

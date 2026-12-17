@@ -228,7 +228,7 @@ def config_defines(name: str, config: str) -> list[str]:
 
 def config_cflags(name: str, config: str) -> list[str]:
     """C flags shared by every Embench build configuration."""
-    return [*config_defines(name, config), DEFAULT_C_STANDARD]
+    return [*config_defines(name, config), DEFAULT_C_STANDARD, "-mno-relax", "-DUSE_GP"]
 
 
 def build_command(run_root: str, name: str, config: str) -> list[str]:

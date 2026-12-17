@@ -406,6 +406,11 @@ class SetupIsolationPatchersTest(unittest.TestCase):
                 ids = [entry["id"] for entry in patched.patches]
                 self.assertIn(patch_id, ids)
                 self.assertTrue(any(patch_id in note for note in patched.notes))
+                if name == "tarfind":
+                    self.assertIn("_Alignas(void *) heap[HEAP_SIZE]",
+                                  patched.sources["tarfind.c"])
+                    self.assertNotIn("_Alignas(_Alignof(tar_header_t)) heap",
+                                     patched.sources["tarfind.c"])
                 if not compiler:
                     continue
                 with tempfile.TemporaryDirectory(prefix=f"embench-setup-{name}-") as tmp:

@@ -37,6 +37,19 @@ is retained. `--jobs 4` needs enough Docker memory/CPU for four containers
 (each defaults to 12 GiB and 8 CPUs; override with `CFUBENCH_DOCKER_MEMORY` /
 `CFUBENCH_DOCKER_CPUS`).
 
+Before a scored batch, validate the reference baseline without spending LLM
+tokens:
+
+```bash
+python3 -m cfubench check-baseline --preset mini --hw-lang verilog \
+  --image cfubench/solver:p2
+```
+
+It runs only the isolated reference software build and scalar simulation for
+each selected task and exits nonzero unless every task reaches
+`EMBENCH_VERIFY_PASS` with positive cycles. Failure logs are retained under
+`agents/generated/cfubench/<batch>-baseline/logs/`.
+
 ## Run one benchmark (R=1)
 
 R=1 means one task, one solver run and one independent grade. Pick a task from `python3 -m cfubench list`, or take one of the five Mini-5 tasks from:

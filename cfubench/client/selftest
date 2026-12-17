@@ -334,9 +334,14 @@ def _software_command(task, cfg):
     flags = [
         "-DHAVE_BOARDSUPPORT_H", "-DWARMUP_HEAT=1", "-DGLOBAL_SCALE_FACTOR=1",
         f"-DEMBENCH_NAME={task}", "-DUSE_AGENT_CFU", "-std=gnu11",
+        "-mno-relax", "-DUSE_GP",
     ]
     if any(Path("/usr/lib/gcc/riscv64-unknown-elf").glob("*/picolibc.specs")):
         flags.append("--specs=picolibc.specs")
+        # Suppress picolibc's default linker script; the sw Makefile provides
+        # the platform linker script through -Wl,-T, which the specs file
+        # cannot see.  Without this, picolibc.ld and soc.ld are merged.
+        flags += ["-T", "/dev/null"]
     return [
         "make", "-C", "sw", "TARGET=vexii_soc", "MARCH=rv32imc_zicsr_zifencei",
         "NO_INLINE=0", f"MAIN={rel}/embench_main", f"BUILD={rel}/build",

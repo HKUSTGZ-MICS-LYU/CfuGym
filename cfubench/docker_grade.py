@@ -216,8 +216,23 @@ def _gate_reference(task, observations, steps):
     verify = _parse_verify(text)
     cycles = _parse_cycles(text, task.name)
     gate = {"ok": False, "verify_line": verify, "cycles": cycles}
-    if _step_failed(steps, "reference_sw") or _step_failed(steps, "reference_sim"):
-        gate["reason"] = "reference_sim_failed"
+    failed_step = next(
+        (name for name in ("reference_sw", "reference_sim") if _step_failed(steps, name)),
+        None,
+    )
+    if failed_step is not None:
+        step = steps.get(failed_step) if isinstance(steps.get(failed_step), dict) else {}
+        timed_out = step.get("timed_out") is True
+        gate["reason"] = f"{failed_step}_{'timeout' if timed_out else 'failed'}"
+        gate["failed_step"] = failed_step
+        gate["steps"] = {
+            name: {
+                key: step.get(key)
+                for key in ("status", "returncode", "timed_out", "elapsed_ms")
+            }
+            for name in ("reference_sw", "reference_sim")
+            if isinstance((step := steps.get(name)), dict)
+        }
         return gate, False
     if not verify or not verify["pass"] or verify["verify"] != 1 or verify["benchmark"] != task.name:
         gate["reason"] = "reference_invalid"
@@ -227,6 +242,68 @@ def _gate_reference(task, observations, steps):
         return gate, False
     gate["ok"] = True
     return gate, True
+
+
+def _persist_grade_logs(root, evaluation, out_dir, base_dir, observations, report):
+    """Keep bounded private failure evidence after the temp grade dir is gone."""
+    destination = Path(root) / "grade_logs" / evaluation
+    try:
+        destination.mkdir(mode=0o700, parents=True, exist_ok=True)
+        logs_dir = destination / "logs"
+        logs_dir.mkdir(mode=0o700, exist_ok=True)
+        copied = []
+        if isinstance(observations, dict):
+            try:
+                data = read_output_bytes(out_dir, "observations.json",
+                                         max_bytes=4 * 1024 * 1024)
+                (destination / "observations.json").write_bytes(data)
+                copied.append("observations.json")
+            except (OSError, ValueError):
+                pass
+            steps = observations.get("steps") if isinstance(observations.get("steps"), dict) else {}
+            for name, step in steps.items():
+                if not isinstance(step, dict) or not isinstance(step.get("log_relpath"), str):
+                    continue
+                relpath = step["log_relpath"]
+                if not re.fullmatch(r"logs/[A-Za-z0-9_.-]+", relpath):
+                    continue
+                try:
+                    text = read_output_text(out_dir, relpath, max_bytes=256 * 1024)
+                except (OSError, ValueError):
+                    continue
+                filename = Path(relpath).name
+                (logs_dir / filename).write_text(text, encoding="utf-8")
+                copied.append(f"logs/{filename}")
+        if (out_dir / "logs").is_dir():
+            for path in sorted((out_dir / "logs").glob("*.log")):
+                if not re.fullmatch(r"[A-Za-z0-9_.-]+", path.name):
+                    continue
+                try:
+                    text = read_output_text(
+                        out_dir, f"logs/{path.name}", max_bytes=256 * 1024
+                    )
+                except (OSError, ValueError):
+                    continue
+                (logs_dir / path.name).write_text(text, encoding="utf-8")
+                copied.append(f"logs/{path.name}")
+        for name in ("worker.stdout", "worker.stderr"):
+            source = Path(base_dir) / name
+            if source.is_file():
+                (destination / name).write_text(
+                    _bounded_host_tail(source, max_bytes=8192), encoding="utf-8"
+                )
+                copied.append(name)
+        report["grade_logs"] = str(destination)
+        if isinstance(observations, dict):
+            reference = observations.get("reference")
+            text = reference.get("stdout_tail") if isinstance(reference, dict) else None
+            if isinstance(text, str) and text:
+                report["reference_log_tail"] = text[-8192:]
+        if copied:
+            report["grade_log_files"] = copied
+    except OSError:
+        pass
+    return report
 
 
 def _judge_yosys(task, job, out_dir, steps):
@@ -629,6 +706,9 @@ def grade(root, *, image, grade_timeout=3600, allow_platform_drift=False, track=
                 )
             except (OSError, ValueError, TypeError, AttributeError) as exc:
                 return _publish(root, {**base, "status": "infra_error", "reason": str(exc)})
-            return _publish(root, {**base, **verdict})
+            report = {**base, **verdict}
+            if report.get("status") != "passed":
+                _persist_grade_logs(root, evaluation, out_dir, base_dir, observations, report)
+            return _publish(root, report)
     except (RuntimeError, ValueError, OSError) as exc:
         return _publish(root, {**base, "status": "infra_error", "reason": str(exc)})
