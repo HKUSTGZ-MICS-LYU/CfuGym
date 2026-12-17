@@ -2,10 +2,11 @@
 
 CfuGym-Bench evaluates how coding agents work across software and hardware. Its first task family is **RISC-V custom function unit (CFU) optimization**: given a C workload and a fixed processor platform, implement an accelerator and the software that calls it. Does it produce the right result? How many cycles does it save? What hardware does it cost?
 
-**Status: local pilot.** [Run OpenCode on Embench](benchmark_docs/pilot.md) or prepare a task for manual editing. The pilot covers 19 co-design tasks, SpinalHDL, Verilog and Amaranth, and the Yosys and Vivado cost paths. It isolates the solver with Linux Bubblewrap. Grading still executes reviewed code on a trusted local worker; this is not a public submission service.
+**Status: local pilot.** [Run OpenCode on Embench](benchmark_docs/pilot.md) or prepare a task for manual editing. The pilot covers 19 co-design tasks (including the original CfuGym Mini-5 preset), SpinalHDL, Verilog and Amaranth, and the Yosys and Vivado cost paths. It isolates the solver with Linux Bubblewrap or the immutable solver image. Grading still executes reviewed code on a trusted local worker or a Zone B container; this is not a public submission service.
 
 ```bash
 python3 -m cfubench list
+python3 -m cfubench list --preset mini
 python3 -m cfubench prepare --task crc32 --hw-lang verilog --cost-backend yosys
 ```
 
@@ -13,11 +14,35 @@ These commands require PyYAML, the pinned Embench checkout and `sw/embench`, but
 
 OpenCode can use the original-style `agents/llm_configs/*.json` schema with an `api_key` or `api_key_env`: pass `--llm-config NAME` and let the [host-side proxy](benchmark_docs/pilot.md#original-style-api-key-config-host-proxy) hold the upstream secret.
 
+## Run one benchmark (R=1)
+
+R=1 means one task, one solver run and one independent grade. Pick a task from `python3 -m cfubench list`, or take one of the five Mini-5 tasks from:
+
+```bash
+python3 -m cfubench list --preset mini
+```
+
+For example, run and seal `crc32` once, then grade the sealed receipt:
+
+```bash
+python3 -m cfubench run \
+  --agent opencode --llm-config deepseek-flash --allow-network \
+  --image cfubench/solver:p2 --timeout 7200 \
+  --max-llm-calls 200 --max-total-tokens 5000000 \
+  --task crc32 --hw-lang verilog --cost-backend yosys \
+  --run-id crc32-r1-001
+
+python3 -m cfubench grade crc32-r1-001 --image cfubench/solver:p2
+```
+
+`--run-id` is the experiment identifier; use a fresh ID for every repeat. `--hw-lang` and `--cost-backend` default to `spinal` and `yosys`; `--image` is optional and requires the solver image. Without `--image`, `run` uses Bubblewrap and a standalone `opencode`, while `grade --trusted-local` grades on the reviewed host worker. `--max-llm-calls` and `--max-total-tokens` are optional proxy limits (`0` means unlimited). For a different benchmark, only change `--task` and `--run-id`; for a Mini-5 batch, run the same command once per selected task with unique IDs.
+
 ## Start here
 
 | Goal | Read |
 | --- | --- |
 | Explore a real workload | [19 Embench tasks](benchmark_docs/pilot.md#task-set) · [Additional custom workloads outside the pilot](benchmarks/custom/README.md) |
+| Run an optimization loop | [Opt-in repair/optimize track](benchmark_docs/09-repair-track.md) |
 | Reuse checks without starting a model | [CFU modules](agents/README.md) |
 | Understand the proposed benchmark | [Design overview](benchmark_docs/README.md) · [Worked submission](benchmark_docs/02-contracts.md) · [CFU scoring](benchmark_docs/05-cfu.md) |
 | Reproduce earlier experiments | [Reference solver](agents/LEGACY.md) · [Experiment matrix](docs/agent_pass_at_k_experiment_matrix.md) |
