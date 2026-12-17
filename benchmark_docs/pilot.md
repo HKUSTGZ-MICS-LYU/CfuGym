@@ -201,6 +201,14 @@ contains no Vivado, no hidden verifier and no private driver. P2 verification
 covers CRC32 in all three hardware languages; other tasks with task-specific
 patches or private drivers may still need public harness work.
 
+Before each `selftest`, platform-owned files in the reusable `/scratch/repo`
+copy are restored byte-for-byte from the read-only `/platform/repo` snapshot
+(build caches under `target/` are preserved, extra files are removed), so
+solver experiments cannot permanently alter `MiCoSocSim`, `MiCoSocParam` or
+other platform sources for later self-tests. A per-step `selftest --timeout`
+terminates the whole build/simulation process group rather than only the
+`sbt` wrapper.
+
 The P2 image uses GCC 13.2 with picolibc (`--specs=picolibc.specs`). The new
 `grade --image` path uses that same image for both reference and candidate
 builds, so its cycle and verifier observations are comparable within a

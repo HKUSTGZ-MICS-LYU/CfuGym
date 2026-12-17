@@ -7,6 +7,8 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
+import time
 import tempfile
 from types import SimpleNamespace
 import unittest
@@ -247,6 +249,60 @@ class PlatformImageTest(unittest.TestCase):
         (target / "beebsc.h").chmod(0o444)
         module._copy_tree_sources(source, target)
         self.assertEqual((target / "beebsc.h").read_text(), "new header\n")
+
+    def test_selftest_restores_modified_platform_sources_and_preserves_cache(self):
+        path = Path(__file__).resolve().parents[2] / "cfubench" / "client" / "selftest"
+        loader = importlib.machinery.SourceFileLoader("cfubench_selftest_restore_test", str(path))
+        spec = importlib.util.spec_from_loader(loader.name, loader)
+        module = importlib.util.module_from_spec(spec)
+        loader.exec_module(module)
+        platform = self.base / "platform-src"
+        repo = self.base / "staged-repo"
+        (platform / "src").mkdir(parents=True)
+        (platform / "build.sbt").write_text("build\n")
+        (platform / "src" / "MiCoSocSim.scala").write_text("probe.checkLiveness = true\n")
+        (platform / ".jvmopts").write_text("opts\n")
+        module.PLATFORM = platform
+        module.REPO = repo
+        module._copy_platform()
+        (repo / "src" / "MiCoSocSim.scala").write_text("probe.checkLiveness = false\n")
+        (repo / "src" / "Injected.scala").write_text("injected\n")
+        (repo / "target").mkdir()
+        (repo / "target" / "cache.class").write_bytes(b"cache")
+        (repo / "project" / "target").mkdir(parents=True)
+        (repo / "project" / "target" / "cache").write_bytes(b"cache")
+        module._copy_platform()
+        self.assertEqual((repo / "src" / "MiCoSocSim.scala").read_text(),
+                         "probe.checkLiveness = true\n")
+        self.assertFalse((repo / "src" / "Injected.scala").exists())
+        self.assertTrue((repo / "target" / "cache.class").exists())
+        self.assertTrue((repo / "project" / "target" / "cache").exists())
+        self.assertTrue((repo / ".jvmopts").exists())
+
+    def test_selftest_timeout_kills_spawned_process_group(self):
+        path = Path(__file__).resolve().parents[2] / "cfubench" / "client" / "selftest"
+        loader = importlib.machinery.SourceFileLoader("cfubench_selftest_timeout_test", str(path))
+        spec = importlib.util.spec_from_loader(loader.name, loader)
+        module = importlib.util.module_from_spec(spec)
+        loader.exec_module(module)
+        module.LOGS = self.base / "selftest-logs"
+        marker = self.base / "child-survived"
+        child = (
+            "import time; time.sleep(0.7); "
+            f"open({str(marker)!r}, 'w').write('alive')"
+        )
+        parent = (
+            "import subprocess, sys, time; "
+            f"subprocess.Popen([sys.executable, '-c', {child!r}]); "
+            "time.sleep(60)"
+        )
+        code, log_path = module._run(
+            "sim", [sys.executable, "-c", parent], timeout=0.3, cwd=self.base
+        )
+        self.assertIsNone(code)
+        self.assertIn("[timeout after 0.3s]", log_path.read_text())
+        time.sleep(0.9)
+        self.assertFalse(marker.exists())
 
 
 if __name__ == "__main__":

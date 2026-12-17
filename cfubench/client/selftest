@@ -9,10 +9,12 @@ private grading worker.
 """
 
 import argparse
+import filecmp
 import os
 from pathlib import Path
 import re
 import shutil
+import signal
 import stat
 import subprocess
 import sys
@@ -82,16 +84,36 @@ def _run(label, argv, timeout, *, cwd=None):
     with path.open("w", encoding="utf-8") as stream:
         stream.write("$ " + " ".join(argv) + "\n\n")
         stream.flush()
+        proc = subprocess.Popen(
+            argv,
+            cwd=cwd,
+            env=os.environ,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            start_new_session=True,
+        )
         try:
-            proc = subprocess.run(argv, cwd=cwd, env=os.environ, stdin=subprocess.DEVNULL,
-                                  stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
-                                  timeout=timeout)
-        except subprocess.TimeoutExpired as exc:
-            stream.write((exc.stdout or "") if isinstance(exc.stdout, str) else (exc.stdout or b"").decode("utf-8", "replace"))
+            output, _ = proc.communicate(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            try:
+                os.killpg(proc.pid, signal.SIGTERM)
+            except OSError:
+                pass
+            try:
+                output, _ = proc.communicate(timeout=5)
+            except subprocess.TimeoutExpired:
+                try:
+                    os.killpg(proc.pid, signal.SIGKILL)
+                except OSError:
+                    pass
+                output, _ = proc.communicate()
+            stream.write(output or "")
             stream.write(f"\n[timeout after {timeout}s]\n")
             _log(f"[{label}] timeout after {timeout}s; see {path}")
             return None, path
-        stream.write(proc.stdout)
+        stream.write(output or "")
         stream.flush()
     elapsed = time.monotonic() - start
     if proc.returncode:
@@ -116,6 +138,7 @@ def _copy_platform():
 
     if (REPO / "build.sbt").is_file():
         writable_tree(REPO)
+        _restore_platform_sources()
         return
     if REPO.exists():
         writable_tree(REPO)
@@ -123,6 +146,64 @@ def _copy_platform():
     _log("staging /platform/repo into /scratch/repo")
     shutil.copytree(PLATFORM, REPO, symlinks=True)
     writable_tree(REPO)
+
+
+def _restore_platform_sources():
+    """Discard solver edits to the writable selftest copy of platform sources.
+
+    Build outputs in target/ are preserved so repeated selftests stay fast,
+    while every file owned by /platform/repo is restored byte-for-byte.
+    """
+    platform_files = {
+        path.relative_to(PLATFORM).as_posix(): path
+        for path in PLATFORM.rglob("*")
+        if path.is_file()
+    }
+    restored = []
+    for rel, source in sorted(platform_files.items()):
+        target = REPO / rel
+        same = (
+            target.is_file()
+            and not target.is_symlink()
+            and filecmp.cmp(source, target, shallow=False)
+        )
+        if same:
+            continue
+        target.parent.mkdir(parents=True, exist_ok=True)
+        if target.exists() or target.is_symlink():
+            try:
+                target.unlink()
+            except OSError:
+                os.chmod(target, stat.S_IMODE(os.lstat(target).st_mode) | stat.S_IWUSR)
+                target.unlink()
+        shutil.copy2(source, target)
+        mode = stat.S_IMODE(os.lstat(target).st_mode)
+        os.chmod(target, mode | stat.S_IWUSR)
+        restored.append(rel)
+    preserved = (
+        "target/", "project/target/", "project/project/target/",
+        ".bsp/", ".bloop/", ".metals/",
+    )
+    removed = 0
+    for base, dirs, files in os.walk(REPO, topdown=True, followlinks=False):
+        base_path = Path(base)
+        rel_base = base_path.relative_to(REPO).as_posix()
+        for name in files:
+            relative = name if rel_base == "." else rel_base + "/" + name
+            if relative in platform_files or relative.startswith(preserved):
+                continue
+            target = base_path / name
+            try:
+                target.unlink()
+                removed += 1
+            except OSError:
+                pass
+    if restored:
+        sample = ", ".join(restored[:5])
+        suffix = "..." if len(restored) > 5 else ""
+        _log(f"restored {len(restored)} platform source file(s): {sample}{suffix}")
+    if removed:
+        _log(f"removed {removed} extra file(s) from the staged platform tree")
 
 
 def _copy_tree_sources(source, target):
