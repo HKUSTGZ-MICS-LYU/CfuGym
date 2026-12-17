@@ -271,12 +271,15 @@ class PlatformImageTest(unittest.TestCase):
         (repo / "target" / "cache.class").write_bytes(b"cache")
         (repo / "project" / "target").mkdir(parents=True)
         (repo / "project" / "target" / "cache").write_bytes(b"cache")
+        (repo / "ext" / "SpinalHDL" / "core" / "target").mkdir(parents=True)
+        (repo / "ext" / "SpinalHDL" / "core" / "target" / "cache").write_bytes(b"cache")
         module._copy_platform()
         self.assertEqual((repo / "src" / "MiCoSocSim.scala").read_text(),
                          "probe.checkLiveness = true\n")
         self.assertFalse((repo / "src" / "Injected.scala").exists())
         self.assertTrue((repo / "target" / "cache.class").exists())
         self.assertTrue((repo / "project" / "target" / "cache").exists())
+        self.assertTrue((repo / "ext" / "SpinalHDL" / "core" / "target" / "cache").exists())
         self.assertTrue((repo / ".jvmopts").exists())
 
     def test_selftest_timeout_kills_spawned_process_group(self):
@@ -303,6 +306,22 @@ class PlatformImageTest(unittest.TestCase):
         self.assertIn("[timeout after 0.3s]", log_path.read_text())
         time.sleep(0.9)
         self.assertFalse(marker.exists())
+
+    def test_selftest_run_nonzero_exit_returns_code_and_tail(self):
+        path = Path(__file__).resolve().parents[2] / "cfubench" / "client" / "selftest"
+        loader = importlib.machinery.SourceFileLoader("cfubench_selftest_failure_test", str(path))
+        spec = importlib.util.spec_from_loader(loader.name, loader)
+        module = importlib.util.module_from_spec(spec)
+        loader.exec_module(module)
+        module.LOGS = self.base / "selftest-logs"
+        code, log_path = module._run(
+            "soc",
+            [sys.executable, "-c", "import sys; print('boom'); sys.exit(3)"],
+            timeout=5,
+            cwd=self.base,
+        )
+        self.assertEqual(code, 3)
+        self.assertIn("boom", log_path.read_text())
 
 
 if __name__ == "__main__":

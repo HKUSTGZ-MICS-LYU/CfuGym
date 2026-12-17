@@ -72,8 +72,24 @@ def _seed_caches():
         shutil.copytree(src, target, dirs_exist_ok=True)
         subprocess.run(["chmod", "-R", "u+w", str(target)], check=True)
         (target / ".seeded").write_text("seeded\n", encoding="utf-8")
-    os.environ.setdefault("SBT_OPTS", f"-Dsbt.boot.directory={home}/.sbt/boot -Dsbt.ivy.home={home}/.ivy2")
-    os.environ.setdefault("COURSIER_CACHE", str(home / ".cache/coursier"))
+    os.environ["SBT_OPTS"] = f"-Dsbt.boot.directory={home}/.sbt/boot -Dsbt.ivy.home={home}/.ivy2"
+    os.environ["COURSIER_CACHE"] = str(home / ".cache/coursier")
+
+
+def _kill_group(proc, sig):
+    try:
+        os.killpg(proc.pid, sig)
+    except OSError:
+        pass
+
+
+def _clean_env():
+    env = dict(os.environ)
+    env["PATH"] = "/opt/toolchains/bin:/opt/cfubench:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+    for key in ("JAVA_TOOL_OPTIONS", "_JAVA_OPTIONS", "JDK_JAVA_OPTIONS",
+                "LD_PRELOAD", "PYTHONSTARTUP", "PYTHONPATH"):
+        env.pop(key, None)
+    return env
 
 
 def _run(label, argv, timeout, *, cwd=None):
@@ -87,7 +103,7 @@ def _run(label, argv, timeout, *, cwd=None):
         proc = subprocess.Popen(
             argv,
             cwd=cwd,
-            env=os.environ,
+            env=_clean_env(),
             stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
@@ -111,14 +127,16 @@ def _run(label, argv, timeout, *, cwd=None):
                 output, _ = proc.communicate()
             stream.write(output or "")
             stream.write(f"\n[timeout after {timeout}s]\n")
+            _kill_group(proc, signal.SIGKILL)
             _log(f"[{label}] timeout after {timeout}s; see {path}")
             return None, path
         stream.write(output or "")
         stream.flush()
+    _kill_group(proc, signal.SIGKILL)
     elapsed = time.monotonic() - start
     if proc.returncode:
         _log(f"[{label}] failed (exit {proc.returncode}, {elapsed:.1f}s); see {path}")
-        tail = proc.stdout.splitlines()[-40:]
+        tail = (output or "").splitlines()[-40:]
         if tail:
             _log("\n".join(tail))
         return proc.returncode, path
@@ -176,21 +194,19 @@ def _restore_platform_sources():
             except OSError:
                 os.chmod(target, stat.S_IMODE(os.lstat(target).st_mode) | stat.S_IWUSR)
                 target.unlink()
-        shutil.copy2(source, target)
+        shutil.copyfile(source, target)
         mode = stat.S_IMODE(os.lstat(target).st_mode)
         os.chmod(target, mode | stat.S_IWUSR)
         restored.append(rel)
-    preserved = (
-        "target/", "project/target/", "project/project/target/",
-        ".bsp/", ".bloop/", ".metals/",
-    )
+    preserved = {"target", ".bsp", ".bloop", ".metals"}
     removed = 0
     for base, dirs, files in os.walk(REPO, topdown=True, followlinks=False):
+        dirs[:] = [name for name in dirs if name not in preserved]
         base_path = Path(base)
         rel_base = base_path.relative_to(REPO).as_posix()
         for name in files:
             relative = name if rel_base == "." else rel_base + "/" + name
-            if relative in platform_files or relative.startswith(preserved):
+            if relative in platform_files:
                 continue
             target = base_path / name
             try:

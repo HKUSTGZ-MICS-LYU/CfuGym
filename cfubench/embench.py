@@ -118,6 +118,8 @@ class Task:
                 f'the cost backend is {self.cost_backend}, with a {self.max_yosys_cells} generic-cell limit. '
                 f'Target frequency: {self.target_frequency_mhz:g} MHz. Edit only these files: '
                 + ', '.join(sorted(paths)) + f'. Use {scratch} for scratch files. '
+                'Do not modify platform, simulator, build or harness files '
+                '(including MiCoSoc*, build.sbt, sw/, /platform/repo and /opt/cfubench). '
                 + (self_test + ' ' if self_test else '') +
                 '`bench check` performs a static preflight of the current files without compiling or sealing them; '
                 '`bench submit` seals your final answer, after which you should exit. '
