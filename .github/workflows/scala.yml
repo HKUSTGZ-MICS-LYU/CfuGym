@@ -13,7 +13,7 @@ jobs:
   build:
     strategy:
       matrix:
-        scala_version: ["2.12.18", "2.13.12"]
+        scala_version: ["2.13.12"]
 
     runs-on: ubuntu-24.04
 
