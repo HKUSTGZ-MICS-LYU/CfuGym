@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import subprocess
 import tempfile
 from types import SimpleNamespace
 import unittest
@@ -180,6 +181,16 @@ class PlatformImageTest(unittest.TestCase):
         self.assertEqual(passed_env["DOCKER_HOST"], env["DOCKER_HOST"])
         self.assertEqual(passed_env["DOCKER_CONFIG"], env["DOCKER_CONFIG"])
         self.assertNotIn("FAKE_SECRET", passed_env)
+
+    def test_docker_image_digest_reports_daemon_permission_denied(self):
+        error = subprocess.CalledProcessError(
+            1, ['docker', 'image', 'inspect'],
+            stderr='permission denied while trying to connect to the Docker daemon socket',
+        )
+        with mock.patch.object(opencode.shutil, 'which', return_value='/usr/bin/docker'), \
+             mock.patch.object(opencode.subprocess, 'check_output', side_effect=error):
+            with self.assertRaisesRegex(ValueError, 'Docker daemon.*permission denied'):
+                opencode.docker_image_digest('cfubench/solver:test')
 
     def test_docker_solve_cleans_container_in_finally_after_abnormal_exit(self):
         root = self.base / "run"

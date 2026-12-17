@@ -36,7 +36,7 @@ python3 -m cfubench run-and-grade \
 
 `run-and-grade` requires `--image`; that image is used for both the solver sandbox and the fresh read-only Zone B grading container. To keep the two stages separate, use `python3 -m cfubench run ...` followed by `python3 -m cfubench grade <run-id> --image cfubench/solver:p2` (or `grade --trusted-local` on a reviewed host worker). Without `--image`, `run` uses Bubblewrap and a standalone `opencode`.
 
-`--run-id` is the experiment identifier; use a fresh ID for every repeat. `--hw-lang` and `--cost-backend` default to `spinal` and `yosys`. `--max-llm-calls` and `--max-total-tokens` are optional proxy limits (`0` means unlimited). For a different benchmark, only change `--task` and `--run-id`; for a Mini-5 batch, run the same command once per selected task with unique IDs.
+`--run-id` is the experiment identifier; use a fresh ID for every repeat. `--hw-lang` and `--cost-backend` default to `spinal` and `yosys`. `--max-llm-calls` and `--max-total-tokens` are optional proxy limits (`0` means unlimited). For a different benchmark, only change `--task` and `--run-id`; for a Mini-5 batch, run the same command once per selected task with unique IDs. `--image` requires access to the Docker daemon; if `/var/run/docker.sock` reports permission denied, use a user in the `docker` group or prefix the command with `sg docker -c '...'`.
 
 ## Start here
 

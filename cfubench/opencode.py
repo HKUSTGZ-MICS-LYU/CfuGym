@@ -86,10 +86,20 @@ def docker_image_digest(image, *, platform_digest=None):
     try:
         output = subprocess.check_output(
             [docker, 'image', 'inspect', '--format', '{{json .}}', image],
-            text=True, env=_docker_env(),
+            text=True, env=_docker_env(), stderr=subprocess.PIPE,
         )
         data = json.loads(output)
-    except (subprocess.CalledProcessError, ValueError) as exc:
+    except subprocess.CalledProcessError as exc:
+        stderr = exc.stderr
+        if isinstance(stderr, bytes):
+            stderr = stderr.decode('utf-8', 'replace')
+        if 'permission denied' in (stderr or '').lower():
+            raise ValueError(
+                'Docker daemon is not accessible (permission denied); run with a user '
+                "in the docker group, or prefix the command with: sg docker -c '...'"
+            ) from exc
+        raise ValueError(f'solver image not found or unreadable: {image}') from exc
+    except (ValueError, OSError) as exc:
         raise ValueError(f'solver image not found or unreadable: {image}') from exc
     if not isinstance(data, dict):
         raise ValueError(f'solver image not found or unreadable: {image}')
