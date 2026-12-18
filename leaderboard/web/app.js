@@ -20,6 +20,13 @@ const icon = name => `<svg aria-hidden="true" width="18" height="18" viewBox="0 
 document.querySelectorAll('[data-icon]').forEach(i => i.outerHTML = icon(i.dataset.icon));
 const esc = text => String(text).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;');
 const languages = {spinal: 'SpinalHDL', verilog: 'Verilog', amaranth: 'Amaranth'};
+const filterLabels = {
+  agent: value => value,
+  language: value => languages[value],
+  reasoning_effort: value => value ?? '—',
+  plan_first: value => value == null ? '—' : value ? 'On' : 'Off'
+};
+const filterKeys = Object.keys(filterLabels);
 const columns = {
   score: ['CFU Score', 'Weighted score out of 100, including failed tasks'],
   passed: ['Pass@1', 'Passed tasks / total tasks'],
@@ -47,10 +54,16 @@ const metric = (key, value) => {
     default: return value.toFixed(2);
   }
 };
-function identity(e) {
+function modelLabel(e) {
+  return `${esc(e.model)} <span class="effort" title="Reasoning effort">${esc(filterLabels.reasoning_effort(e.reasoning_effort))}</span>`;
+}
+function configLabel(e) {
+  return `${esc(e.agent)} · ${languages[e.language]} · Plan ${filterLabels.plan_first(e.plan_first)}`;
+}
+function identity(e, expanded = false) {
   const brands = {Claude: 'claude-color', GPT: 'openai', Gemini: 'gemini-color', DeepSeek: 'deepseek-color', Qwen: 'qwen-color', Devstral: 'mistral-color'};
   const logo = Object.entries(brands).find(([prefix]) => e.model.startsWith(prefix))?.[1] || 'mark';
-  return `<span class="identity"><img class="${logo}" src="assets/${logo}.svg" width="27" height="27" alt=""><span><strong>${esc(e.model)}</strong><small>${esc(e.agent)} <b>·</b> ${languages[e.language]}</small></span></span>`;
+  return `<span class="identity"><img class="${logo}" src="assets/${logo}.svg" width="27" height="27" alt=""><span><strong>${modelLabel(e)}</strong><small>${expanded ? configLabel(e) : esc(e.agent)}</small></span></span>`;
 }
 function rank(n) {
   if (n > 3) return n;
@@ -61,14 +74,15 @@ function heading(key) {
   return `<th aria-sort="${active ? (order > 0 ? 'ascending' : 'descending') : 'none'}"><button data-sort="${key}" title="${columns[key][1]}">${columns[key][0]}${icon(active ? order > 0 ? 'up' : 'down' : 'sort')}</button></th>`;
 }
 function table() {
-  return `<div class="scroll"><table class="rankings"><thead><tr><th>Rank</th><th>Model / Agent</th>${Object.keys(columns).map(heading).join('')}<th></th></tr></thead><tbody>${visible.map(e => `
-    <tr data-id="${e.id}"><td>${rank(e.rank)}</td><td><button class="open" aria-label="Details for ${esc(e.model)}">${identity(e)}</button></td>
+  return `<div class="scroll"><table class="rankings"><thead><tr><th>Rank</th><th>Model / Agent</th><th>HDL</th><th title="Separate planning phase before implementation">Plan</th>${Object.keys(columns).map(heading).join('')}<th></th></tr></thead><tbody>${visible.map(e => `
+    <tr data-id="${e.id}"><td>${rank(e.rank)}</td><td><button class="open" aria-haspopup="dialog">${identity(e)}</button></td>
+    <td>${languages[e.language]}</td><td><span class="plan${e.plan_first ? ' enabled' : ''}">${filterLabels.plan_first(e.plan_first)}</span></td>
     <td><div class="score">${metric('score', e.score)}<span class="track"><span style="width:${e.score}%"></span></span></div></td>
     ${['passed', 'speed', 'cells', 'cost', 'average'].map(k => `<td>${metric(k, e[k])}</td>`).join('')}<td>${icon('right')}</td></tr>`).join('')}</tbody></table></div>`;
 }
 function matrix() {
   const {tasks, weights} = suite();
-  return `<div class="scroll"><table class="matrix"><thead><tr><th>Benchmark</th>${visible.map(e => `<th>${esc(e.model)}<small>${esc(e.agent)} · ${languages[e.language]}</small></th>`).join('')}</tr></thead>
+  return `<div class="scroll"><table class="matrix"><thead><tr><th>Benchmark</th>${visible.map(e => `<th>${modelLabel(e)}<small>${configLabel(e)}</small></th>`).join('')}</tr></thead>
     <tbody>${tasks.map(t => `<tr><th>${t}${weights ? ` <small>Weight ${weights[t]}</small>` : ''}</th>${visible.map(e => {
       const r = e.results[t];
       return `<td><button data-id="${e.id}" data-task="${t}" style="--weight:${r.score}%" title="${t} · ${esc(e.model)} · ${r.status}">${r.status === 'passed' ? metric('score', r.score) : r.status.replace('_', ' ')}</button></td>`;
@@ -76,12 +90,12 @@ function matrix() {
 }
 function render() {
   const query = $('#search').value.trim().toLowerCase();
-  const filters = ['agent', 'language'].filter(k => $('#' + k).value);
+  const filters = filterKeys.filter(k => $('#' + k).value);
   $('#count').textContent = filters.length || '';
   $('#presets').innerHTML = Object.entries(board.suites).map(([key, s]) => `<button data-preset="${key}" aria-pressed="${key === preset}">${label(key)} <span>${s.tasks.length}</span></button>`).join('');
   const {entries} = suite();
   visible = entries.map((e, id) => ({...e, id, rank: entries.findIndex(a => a.score === e.score) + 1}))
-    .filter(e => `${e.model} ${e.agent}`.toLowerCase().includes(query) && filters.every(k => e[k] === $('#' + k).value));
+    .filter(e => `${e.model} ${e.agent}`.toLowerCase().includes(query) && filters.every(k => String(e[k]) === $('#' + k).value));
   if (page === 'leaderboard') visible.sort((a, b) => {
     const x = a[sortKey], y = b[sortKey];
     return x == null || y == null ? (x == null) - (y == null) : order * (x - y);
@@ -94,7 +108,7 @@ function render() {
 }
 function details(id, task) {
   const e = suite().entries[id];
-  $('#identity').innerHTML = `<div id="detail-name">${identity(e)}</div>`;
+  $('#identity').innerHTML = `<div id="detail-name">${identity(e, true)}</div>`;
   $('#breakdown').innerHTML = `<div class="stats"><strong>${label(preset)} · ${metric('score', e.score)} pts</strong><span>${metric('passed', e.passed)} passed</span><span>${metric('cost', e.cost)} total</span><span>${metric('average', e.average)} / bench</span></div>
     <div class="scroll"><table><thead><tr><th>Benchmark</th><th>Status</th><th>Score</th><th>Speedup</th><th>Cells</th><th>Cost</th></tr></thead><tbody>${Object.entries(e.results).map(([name, r]) => `<tr class="${name === task ? 'selected' : ''}"><td>${name}</td><td class="${r.status === 'passed' ? 'pass' : 'fail'}">${r.status.replace('_', ' ')}</td>${['score', 'speed', 'cells', 'cost'].map(k => `<td>${metric(k, r[k])}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
   $('#detail').showModal();
@@ -102,9 +116,9 @@ function details(id, task) {
   $('.selected')?.scrollIntoView({block: 'center'});
 }
 function exportCSV() {
-  const rows = [['source', 'suite', 'rank', 'model', 'agent', 'language', ...Object.keys(columns), 'task', 'status', 'task_score', 'speedup', 'num_cells', 'task_cost_usd']];
+  const rows = [['source', 'suite', 'rank', 'model', ...filterKeys, ...Object.keys(columns), 'task', 'status', 'task_score', 'speedup', 'num_cells', 'task_cost_usd']];
   for (const e of visible) for (const [t, r] of Object.entries(e.results)) {
-    rows.push(['reviewed', preset, e.rank, e.model, e.agent, e.language, ...Object.keys(columns).map(k => e[k]), t, r.status, r.score, r.speed, r.cells, r.cost]);
+    rows.push(['reviewed', preset, e.rank, e.model, ...filterKeys.map(k => e[k]), ...Object.keys(columns).map(k => e[k]), t, r.status, r.score, r.speed, r.cells, r.cost]);
   }
   const quote = v => '"' + String(v ?? '').replace(/^\s*[=+@-]/, "'$&").replaceAll('"', '""') + '"';
   const csv = rows.map(row => row.map(quote).join(',')).join('\r\n');
@@ -135,11 +149,11 @@ function theme(dark) {
   $('#theme').innerHTML = icon(dark ? 'sun' : 'moon');
   $('#theme').setAttribute('aria-pressed', dark);
 }
-for (const k of ['agent', 'language']) {
+for (const k of filterKeys) {
   const choices = new Set(Object.values(board.suites).flatMap(s => s.entries.map(e => e[k])));
   const select = $('#' + k);
   select.add(new Option('All', ''));
-  choices.forEach(v => select.add(new Option(k === 'language' ? languages[v] : v, v)));
+  choices.forEach(v => select.add(new Option(filterLabels[k](v), String(v))));
   select.onchange = render;
 }
 $('#weights').textContent = Object.entries(board.suites.mini.weights).map(([t, w]) => `${t} (${w})`).join(', ');
@@ -157,7 +171,8 @@ $('#board').onclick = event => {
   const row = action.closest('[data-id]');
   if (row) details(row.dataset.id, row.dataset.task);
   if (['reset', 'clear'].includes(action.id)) {
-    $('#search').value = $('#agent').value = $('#language').value = '';
+    $('#search').value = '';
+    filterKeys.forEach(k => { $('#' + k).value = ''; });
     render();
   }
 };

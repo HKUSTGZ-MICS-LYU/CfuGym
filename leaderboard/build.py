@@ -52,6 +52,13 @@ def summarize(entry, preset):
     meta = {k: entry[k] for k in ('model', 'agent', 'language')}
     if meta['language'] not in LANGUAGES or not all(isinstance(s, str) and s.strip() for s in meta.values()):
         raise ValueError('invalid model, agent or HDL')
+    effort = entry.get('reasoning_effort')
+    if effort is not None and (not isinstance(effort, str) or not effort.strip()):
+        raise ValueError('reasoning_effort must be a non-empty label or null')
+    plan = entry.get('plan_first')
+    if plan is not None and not isinstance(plan, bool):
+        raise ValueError('plan_first must be a boolean or null')
+    meta.update(reasoning_effort=effort.strip().lower() if effort else None, plan_first=plan)
     tasks, weights = preset['tasks'], preset['weights']
     if set(entry['results']) != set(tasks):
         raise ValueError('expected exactly one result per preset task')
@@ -82,7 +89,8 @@ def build():
     output = dict(suites={})
     for name, preset in PRESETS.items():
         entries = [summarize(e, preset) for e in data.get(name, [])]
-        if len({(e['model'], e['agent'], e['language']) for e in entries}) != len(entries):
+        configs = {(e['model'], e['agent'], e['language'], e['reasoning_effort'], e['plan_first']) for e in entries}
+        if len(configs) != len(entries):
             raise ValueError(f'duplicate configuration in {name}')
         entries.sort(key=lambda e: -e['score'])
         output['suites'][name] = dict(**preset, entries=entries)

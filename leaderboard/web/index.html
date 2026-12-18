@@ -38,13 +38,16 @@
       <div id="panel" hidden>
         <label>Agent <select id="agent"></select></label>
         <label>Hardware language <select id="language"></select></label>
+        <label>Reasoning <select id="reasoning_effort"></select></label>
+        <label>Plan <select id="plan_first"></select></label>
         <button class="link" id="reset">Clear filters</button>
       </div>
       <div id="results"></div>
     </section>
     <section id="method" class="card" hidden>
       <h2>One submission per task</h2>
-      <p>Each model, agent and hardware language configuration gets one sealed answer per Embench task. No repair rounds or best-of-N selection. A pass requires the grader’s integrity and correctness checks, actual CFU execution, at least 1.05× speedup and at most 100,000 Yosys generic cells for the standalone CFU.</p>
+      <p>Each configuration gets one sealed answer per Embench task. The label after the model is its configured reasoning effort. HDL identifies the hardware language. Plan indicates whether a separate planning phase preceded implementation. A dash means the setting was not recorded.</p>
+      <p>No repair rounds or best-of-N selection. A pass requires the grader’s integrity and correctness checks, actual CFU execution, at least 1.05× speedup and at most 100,000 Yosys generic cells for the standalone CFU.</p>
       <h2>CFU Score</h2>
       <div class="formula">100 × (1 − 1 / speedup) / (1 + cells / 100,000)</div>
       <p>Speedup is reference cycles divided by CFU cycles. A 2× speedup saves half the cycles. With 10,000 cells this earns 45.45 points. Failed, invalid, timed-out or missing submissions earn zero. Infrastructure errors require a replay before ranking.</p>

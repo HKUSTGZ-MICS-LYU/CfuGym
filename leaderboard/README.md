@@ -41,6 +41,8 @@ suite remains empty. Each array item has this shape
   "model": "Model version",
   "agent": "Agent version",
   "language": "verilog",
+  "reasoning_effort": "high",
+  "plan_first": true,
   "prices": {"input": 2, "cached": 0.5, "output": 8},
   "results": {
     "nettle-sha256": {
@@ -59,6 +61,12 @@ prompts, secrets or logs. This is **not** a grader: the maintainer must verify
 one sealed attempt per task, the same platform, image, budgets and protocol,
 and exclude local drift, Vivado, repair and optimize runs before export.
 
+- Copy `config.hw_lang` to `language` and `config.plan_first` to `plan_first`
+  from the batch summary. Plan means the separate `--plan-first` phase, not
+  whether the model happened to write a plan. Use the proxy usage record's
+  `config.reasoning_effort` for `reasoning_effort`, or `"off"` when thinking
+  was explicitly disabled. If either setting is unknown, omit it or use `null`
+  (shown as `—`). Different effort or Plan settings are separate configurations.
 - Use `status` from the final grade, cycles from `gates.sim` and `num_cells`
   from `gates.cost`. A pass needs ≥1.05× and ≤100,000 cells. `failed`, `invalid`,
   `timeout` and `no_submission` earn zero; resolve infrastructure errors first.

@@ -69,12 +69,12 @@ th button { gap:4px; margin:auto; }
 th button svg { width:15px; color:var(--sub); }
 th[aria-sort=descending] button, th[aria-sort=ascending] button, th[aria-sort]:not([aria-sort=none]) svg { color:var(--accent); }
 td { border-bottom:1px solid var(--line); font-weight:500; }
-.rankings td, .rankings th { text-align:center; }
+.rankings td, .rankings th { text-align:center; padding-inline:8px; }
 .rankings td { height:70px; }
-.rankings :is(td,th):first-child { width:7.5%; color:var(--muted); }
-.rankings :is(td,th):nth-child(2) { text-align:left; padding-left:2px; width:22%; }
-.rankings :is(td,th):nth-child(3) { text-align:left; width:17%; }
-.rankings th:nth-child(3) button { margin-left:0; }
+.rankings :is(td,th):first-child { width:6%; color:var(--muted); }
+.rankings :is(td,th):nth-child(2) { text-align:left; padding-left:2px; width:21%; }
+.rankings :is(td,th):nth-child(5) { text-align:left; width:15%; }
+.rankings th:nth-child(5) button { margin-left:0; }
 .rankings td:last-child { padding:0 18px 0 0; color:var(--sub); }
 .rankings tbody tr { cursor:pointer; }
 .rankings tbody tr:hover, .selected { background:var(--tint); }
@@ -88,7 +88,9 @@ td { border-bottom:1px solid var(--line); font-weight:500; }
 .identity { gap:14px; }
 .identity strong { display:block; font-weight:640; font-size:14.5px; letter-spacing:-.24px; color:var(--ink); }
 small { display:block; color:var(--sub); font-size:12px; font-weight:450; margin-top:2px; }
-small b { margin:0 2px; }
+.effort { margin-left:3px; font-size:.8em; font-weight:500; letter-spacing:normal; color:var(--muted); }
+.plan { display:inline-block; min-width:38px; padding:2px 7px; border-radius:6px; font-size:12px; font-weight:580; background:var(--pale); color:var(--muted); }
+.plan.enabled { background:var(--tint); color:var(--accent); }
 .score { color:var(--accent); gap:12px; font-size:15px; font-weight:670; }
 .track { width:clamp(48px,6vw,88px); height:6px; background:var(--line); border-radius:8px; }
 .track span { display:block; height:100%; border-radius:inherit; background:linear-gradient(90deg,#4854ee,#7886ff); }
@@ -123,7 +125,7 @@ dialog td, dialog th { padding:12px 16px; font-size:13px; }
   .wrap { width:94%; }
   .hero { background-size:45% auto; min-height:195px; }
   nav { gap:22px; } .nav { gap:36px; }
-  .rankings td, .rankings th { padding-inline:8px; }
+  .rankings td, .rankings th { padding-inline:6px; }
   .identity { gap:10px; }
   .score { gap:8px; }
 }
@@ -160,8 +162,8 @@ dialog td, dialog th { padding:12px 16px; font-size:13px; }
   .rankings th button { gap:0; }
   .rankings :is(td,th):first-child { font-size:11px; padding:0 7px; width:42px; }
   .rankings :is(td,th):nth-child(2) { min-width:146px; }
-  .rankings :is(td,th):nth-child(3) { width:auto; text-align:center; }
-  .rankings th:nth-child(3) button { margin:auto; }
+  .rankings :is(td,th):nth-child(5) { width:auto; text-align:center; }
+  .rankings th:nth-child(5) button { margin:auto; }
   .rankings td { height:62px; font-size:13px; }
   .rankings .identity { gap:7px; } .identity strong { font-size:13px; }
   .rankings img { width:21px; } small { font-size:10.5px; }

@@ -63,6 +63,7 @@ def describe(cfg: dict, selector: str) -> dict:
         "endpoint": endpoint,
         "api_key_configured": bool(cfg.get("api_key")),
         "thinking": bool(cfg.get("thinking")),
+        "reasoning_effort": cfg.get("reasoning_effort") if cfg.get("thinking") else None,
         "output_reserve_tokens": cfg.get("output_reserve_tokens"),
     }
 

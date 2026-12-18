@@ -43,6 +43,33 @@ class LeaderboardTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             build.summarize(self.entry, self.preset)
 
+    def test_configuration_metadata(self):
+        row = build.summarize(self.entry, self.preset)
+        self.assertIsNone(row['reasoning_effort'])
+        self.assertIsNone(row['plan_first'])
+        for fields in [dict(plan_first='false'), dict(plan_first=0), dict(reasoning_effort=' '),
+                       dict(reasoning_effort=True)]:
+            with self.assertRaises(ValueError):
+                build.summarize(dict(self.entry, **fields), self.preset)
+
+    def test_effort_and_plan_distinguish_configurations(self):
+        with TemporaryDirectory() as d, patch.object(build, 'ROOT', Path(d)):
+            (Path(d) / 'web').mkdir()
+            source = Path(d) / 'results.json'
+            entries = [dict(self.entry, reasoning_effort=effort, plan_first=plan)
+                       for effort, plan in [('high', False), ('high', True), ('low', True)]]
+            source.write_text(json.dumps({'mini': entries}))
+            build.build()
+            js = (Path(d) / '_site/data.js').read_text()
+            rows = json.loads(js.removeprefix('const board = ').strip().removesuffix(';'))['suites']['mini']['entries']
+            self.assertEqual([(r['reasoning_effort'], r['plan_first']) for r in rows],
+                             [('high', False), ('high', True), ('low', True)])
+            self.assertEqual(len({r['score'] for r in rows}), 1)
+            entries.append(dict(entries[0], reasoning_effort=' HIGH '))
+            source.write_text(json.dumps({'mini': entries}))
+            with self.assertRaisesRegex(ValueError, 'duplicate configuration'):
+                build.build()
+
     def test_missing_results_leaves_both_suites_empty(self):
         with TemporaryDirectory() as d, patch.object(build, 'ROOT', Path(d)):
             (Path(d) / 'web').mkdir()
