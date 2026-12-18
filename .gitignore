@@ -44,6 +44,7 @@ bin/
 /*.v
 *.cf
 *.json
+!leaderboard/results.json
 *.vcd
 *.fst*
 !tester/src/test/resources/*.vhd
