@@ -298,6 +298,27 @@ class PilotTest(unittest.TestCase):
             with self.subTest(argv=argv):
                 self.assertTrue(cli.parser().parse_args(argv).plan_first)
 
+    def test_task_and_plan_prompts_document_verification_and_submit_contract(self):
+        task = embench.Task('crc32', 'verilog', 'yosys')
+        text = task.instruction(
+            ['design/AgentCfuVerilog.v', 'src/crc_32.c'],
+            scratch='/scratch',
+            self_test='Run `selftest --task crc32 --hw-lang verilog --frequency-mhz 100`.',
+        )
+        for phrase in (
+            'Goal: design and implement a general RISC-V CFU',
+            'Inspect and Analyze the workload',
+            'official hidden verifier must pass',
+            'Both the hardware design and the workload source must change',
+            'Do not leave an unsealed candidate',
+            'A sealed submission is required for scoring',
+            'Use /scratch for scratch files',
+            'public verifier stub',
+        ):
+            self.assertIn(phrase, text)
+        self.assertIn('Inspect and Analyze the workload', opencode.PLAN_PHASE_PREFIX)
+        self.assertIn('both hardware and workload changes', opencode.BUILD_PHASE_PROMPT)
+
     def test_grade_requires_explicit_trust_and_valid_id(self):
         with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
             cli.main(['grade', 'foo'])

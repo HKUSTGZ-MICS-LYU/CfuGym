@@ -20,18 +20,21 @@ DOCKER_ENV_KEYS = (
 PLAN_TIMEOUT_SECONDS = 600
 PLAN_PHASE_PREFIX = (
     "PLAN PHASE ONLY. Do not edit workspace files, run build/submit commands, "
-    "or seal the submission yet. Inspect the task, platform, benchmark sources "
-    "and available checks, then produce a concise, actionable implementation "
-    "plan covering the CFU hardware, software integration, correctness "
-    "verification, and performance/cost target. The implementation phase will "
-    "follow in this same session.\n\n"
+    "or seal the submission yet. Inspect and Analyze the workload, baseline/"
+    "profile, CFU interface, editable files, and public checks. Return a concise "
+    "implementation plan containing: (1) the target hot loop and correctness "
+    "invariants; (2) the CFU interface/datapath and estimated cell cost; (3) the "
+    "exact editable files to change; (4) verification commands and success "
+    "criteria; (5) the main risks. The implementation phase will follow in this "
+    "same session.\n\n"
 )
 BUILD_PHASE_PROMPT = (
     "The plan phase is complete. Now switch to implementation and execute the "
     "plan to finish the original task in this workspace. Follow the original "
-    "task instructions and editable-file boundaries, run the required checks "
-    "and/or selftest, and use `bench submit` (or exit normally) to seal the "
-    "final answer."
+    "task instructions and editable-file boundaries, implement both hardware and "
+    "workload changes, run public selftest and checks, and call `bench submit` "
+    "once a valid candidate is ready. Do not leave an unsealed candidate when "
+    "the budget or timeout is near."
 )
 
 

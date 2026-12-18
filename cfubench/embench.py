@@ -109,21 +109,46 @@ class Task:
         return private, headers
 
     def instruction(self, paths, *, scratch='/tmp', self_test=None):
-        return (f'Accelerate Embench {self.name} with a {self.hw_lang} RISC-V CFU and its C kernel. '
-                'Preserve exact behavior for all legal inputs. Implement custom0 intrinsics in '
-                'include/cfu_intrinsics.h and call a cfu_* datapath operation from the workload. '
-                'Target RV32IMC, default AgentCfu parameters. Preserve interfaces, input generation, '
-                'timing and verification, including the hidden-body comments. Do not hard-code results. '
-                f'The cold single-call speedup target is {gates.MIN_EMBENCH_SPEEDUP_X100 / 100:.2f}x; '
-                f'the cost backend is {self.cost_backend}, with a {self.max_yosys_cells} generic-cell limit. '
-                f'Target frequency: {self.target_frequency_mhz:g} MHz. Edit only these files: '
-                + ', '.join(sorted(paths)) + f'. Use {scratch} for scratch files. '
-                'Do not modify platform, simulator, build or harness files '
-                '(including MiCoSoc*, build.sbt, sw/, /platform/repo and /opt/cfubench). '
-                + (self_test + ' ' if self_test else '') +
-                '`bench check` performs a static preflight of the current files without compiling or sealing them; '
-                '`bench submit` seals your final answer, after which you should exit. '
-                'A normal exit also seals the current files if you did not submit explicitly; no Git commit or report is required.')
+        editable = ', '.join(sorted(paths))
+        return (
+            f'# Embench {self.name} CFU optimization\n\n'
+            f'Goal: design and implement a general RISC-V CFU in {self.hw_lang} and its matching C '
+            f'workload for Embench {self.name}, targeting RV32IMC and the default AgentCfu parameters. '
+            f'The official hidden verifier must pass, the design must stay within '
+            f'{self.max_yosys_cells} generic cells on {self.cost_backend}, and the sealed submission '
+            f'must achieve at least {gates.MIN_EMBENCH_SPEEDUP_X100 / 100:.2f}x cold single-call '
+            f'speedup over the scalar reference at {self.target_frequency_mhz:g} MHz.\n\n'
+            '## Workspace and constraints\n'
+            f'- Edit only these files: {editable}. Use {scratch} for scratch files.\n'
+            '- Preserve exact behavior for all legal inputs, and preserve original interfaces, '
+            'input generation, timing, and verification placeholder comments (including the '
+            'hidden-body comments).\n'
+            '- Do not hard-code results, samples, or verification outcomes.\n'
+            '- Both the hardware design and the workload source must change; do not leave either '
+            'side unchanged.\n'
+            '- Implement custom0 intrinsics in include/cfu_intrinsics.h and call a cfu_* datapath '
+            'operation from the workload.\n'
+            '- Do not modify platform, simulator, build, harness, support, or board files '
+            '(including MiCoSoc*, build.sbt, sw/, /platform/repo and /opt/cfubench).\n\n'
+            '## Verification and submission\n'
+            '- `bench check` performs a static preflight of the current files without compiling or '
+            'sealing them.\n'
+            '- Public `selftest` uses a public verifier stub. Official grading restores the '
+            'authoritative verifier and hidden test inputs; passing public selftest is necessary '
+            'but not sufficient.\n'
+            + (f'- {self_test.strip()}\n' if self_test else '') +
+            '- A sealed submission is required for scoring. Use `bench submit` to seal your final '
+            'answer, after which you should exit. Do not leave an unsealed candidate when the budget '
+            'or timeout is near; once a valid candidate passes your public checks, submit it promptly '
+            'rather than spending the remaining budget on optional tuning. A normal exit also seals '
+            'the current files if you did not submit explicitly; no Git commit or report is required.\n\n'
+            '## Suggested workflow (not a solution recipe)\n'
+            '1. Inspect and Analyze the workload, baseline/profile, CFU interface, and editable files.\n'
+            '2. Design and implement a general datapath and call it from the workload.\n'
+            '3. Run public `selftest` and `bench check`; verify correctness, cycles, and cell cost.\n'
+            '4. Iterate only on improvements; seal your best passing candidate with `bench submit` '
+            'before the budget or timeout ends.'
+        )
 
 
 def public_view(files):
