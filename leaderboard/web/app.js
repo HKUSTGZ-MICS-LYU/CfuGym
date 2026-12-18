@@ -44,6 +44,18 @@ let page, preset = !board.suites.full.entries.length && board.suites.mini.entrie
 let sortKey = 'score', order = -1, visible = [];
 const suite = () => board.suites[preset];
 const label = key => key === 'full' ? 'Full' : 'Mini';
+function statusLabel(status) {
+  if (status === 'timeout') {
+    const seconds = board.defaults?.timeout ?? 3600;
+    return `out of time (${seconds % 60 ? `${seconds} s` : `${seconds / 60} min`})`;
+  }
+  if (status === 'budget_exhausted') {
+    const tokens = board.defaults?.max_total_tokens ?? 20000000;
+    const short = tokens >= 1000000 ? `${tokens / 1000000}M` : tokens.toLocaleString('en-US');
+    return `out of tokens (${short})`;
+  }
+  return status.replace('_', ' ');
+}
 const metric = (key, value) => {
   if (value == null) return 'N/A';
   switch (key) {
@@ -85,7 +97,7 @@ function matrix() {
   return `<div class="scroll"><table class="matrix"><thead><tr><th>Benchmark</th>${visible.map(e => `<th>${modelLabel(e)}<small>${configLabel(e)}</small></th>`).join('')}</tr></thead>
     <tbody>${tasks.map(t => `<tr><th>${t}${weights ? ` <small>Weight ${weights[t]}</small>` : ''}</th>${visible.map(e => {
       const r = e.results[t];
-      return `<td><button data-id="${e.id}" data-task="${t}" style="--weight:${r.score}%" title="${t} · ${esc(e.model)} · ${r.status}">${r.status === 'passed' ? metric('score', r.score) : r.status.replace('_', ' ')}</button></td>`;
+      return `<td><button data-id="${e.id}" data-task="${t}" style="--weight:${r.score}%" title="${t} · ${esc(e.model)} · ${statusLabel(r.status)}">${r.status === 'passed' ? metric('score', r.score) : statusLabel(r.status)}</button></td>`;
     }).join('')}</tr>`).join('')}</tbody></table></div>`;
 }
 function render() {
@@ -110,7 +122,7 @@ function details(id, task) {
   const e = suite().entries[id];
   $('#identity').innerHTML = `<div id="detail-name">${identity(e, true)}</div>`;
   $('#breakdown').innerHTML = `<div class="stats"><strong>${label(preset)} · ${metric('score', e.score)} pts</strong><span>${metric('passed', e.passed)} passed</span><span>${metric('cost', e.cost)} total</span><span>${metric('average', e.average)} / bench</span></div>
-    <div class="scroll"><table><thead><tr><th>Benchmark</th><th>Status</th><th>Score</th><th>Speedup</th><th>Cells</th><th>Cost</th></tr></thead><tbody>${Object.entries(e.results).map(([name, r]) => `<tr class="${name === task ? 'selected' : ''}"><td>${name}</td><td class="${r.status === 'passed' ? 'pass' : 'fail'}">${r.status.replace('_', ' ')}</td>${['score', 'speed', 'cells', 'cost'].map(k => `<td>${metric(k, r[k])}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
+    <div class="scroll"><table><thead><tr><th>Benchmark</th><th>Status</th><th>Score</th><th>Speedup</th><th>Cells</th><th>Cost</th></tr></thead><tbody>${Object.entries(e.results).map(([name, r]) => `<tr class="${name === task ? 'selected' : ''}"><td>${name}</td><td class="${r.status === 'passed' ? 'pass' : 'fail'}">${statusLabel(r.status)}</td>${['score', 'speed', 'cells', 'cost'].map(k => `<td>${metric(k, r[k])}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
   $('#detail').showModal();
   $('#detail').scrollTop = 0;
   $('.selected')?.scrollIntoView({block: 'center'});

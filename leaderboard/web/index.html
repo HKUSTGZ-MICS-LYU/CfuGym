@@ -65,7 +65,7 @@
       </ol>
       <h2>CFU Score</h2>
       <div class="formula">100 × (1 − 1 / speedup) / (1 + cells / 100,000)</div>
-      <p>Speedup is reference cycles divided by CFU cycles. A 2× speedup saves half the cycles. With 10,000 cells this earns 45.45 points. Failed, invalid, timed-out or missing submissions earn zero. Infrastructure errors require a replay before ranking.</p>
+      <p>Speedup is reference cycles divided by CFU cycles. A 2× speedup saves half the cycles. With 10,000 cells this earns 45.45 points. Out of time (60 min), out of tokens (20M), failed, invalid or missing submissions earn zero. Infrastructure errors require a replay before ranking.</p>
       <h2>Full and Mini</h2>
       <p>Full averages all 19 scores equally. Mini averages five scores using historical stratum weights: <span id="weights"></span>. Weights affect only the score, not costs or pass counts. Ranks are computed separately before filtering.</p>
       <p>Pass@1 shows passes out of all tasks. Speedup is the geometric mean and cells the median across passed tasks only. Neither number alone measures coverage.</p>

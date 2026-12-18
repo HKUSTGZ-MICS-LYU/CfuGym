@@ -73,10 +73,12 @@ and exclude local drift, Vivado, repair and optimize runs before export.
   uniqueness; omit it or use `null` if unknown.
 - Use `status` from the final grade, cycles from `gates.sim` and `num_cells`
   from `gates.cost`. A pass needs ≥1.05× and ≤100,000 cells. `failed`, `invalid`,
-  `timeout` and `no_submission` earn zero; resolve infrastructure errors first.
-- If an agent exhausts its token budget without sealing a submission, record
-  the task as `no_submission` (zero score, keep its usage) rather than
-  `agent_error`.
+  `timeout`, `budget_exhausted` and `no_submission` earn zero; resolve
+  infrastructure errors first.
+- Use `timeout` for the wall-clock solve limit (60 min by default) and
+  `budget_exhausted` for the token/call budget (20M tokens by default). Use
+  `no_submission` only when an agent finishes without sealing and neither
+  budget was exhausted. Keep the usage for all failed attempts.
 - Use proxy `usage` including cached tokens in the input total; `prices` are
   snapshot USD per million tokens. Omit unknown prices or usage for **N/A**.
   Include failed attempts. Full averages 19 scores; Mini uses stratum weights

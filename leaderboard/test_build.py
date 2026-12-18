@@ -34,6 +34,13 @@ class LeaderboardTest(unittest.TestCase):
             self.assertIsNone(row[key])
         self.assertIsNone(build.cost(self.entry['results']['tarfind']['usage'], None))
 
+    def test_budget_statuses_are_distinct_zero_score_outcomes(self):
+        for status in ('timeout', 'budget_exhausted', 'no_submission'):
+            self.first.update(status=status)
+            row = build.summarize(self.entry, self.preset)
+            self.assertEqual(row['score'], 0)
+            self.assertEqual(row['results']['nettle-sha256']['status'], status)
+
     def test_reject_invalid_batches(self):
         self.first.update(reference_cycles=105, num_cells=100_000)
         build.summarize(self.entry, self.preset)

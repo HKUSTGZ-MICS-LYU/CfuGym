@@ -36,7 +36,8 @@ def cost(usage, prices):
 
 def task_result(record, prices):
     status = record['status']
-    if status not in ('passed', 'failed', 'invalid', 'timeout', 'no_submission'):
+    if status not in ('passed', 'failed', 'invalid', 'timeout',
+                      'budget_exhausted', 'no_submission'):
         raise ValueError(f'undecided or unknown status: {status}')
     speed = cells = None
     score = 0

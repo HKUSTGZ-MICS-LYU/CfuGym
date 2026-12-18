@@ -115,7 +115,7 @@
           }
         },
         "picojpeg": {
-          "status": "no_submission",
+          "status": "budget_exhausted",
           "usage": {
             "input_tokens": 19888611,
             "cached_input_tokens": 19097856,
