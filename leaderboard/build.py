@@ -7,7 +7,6 @@ import shutil
 from statistics import geometric_mean, median
 
 from cfubench.__main__ import parser
-from cfubench.benchmark import select_tasks
 from cfubench.broker import MAX_CHECKS
 from cfubench.embench import PRESETS, LANGUAGES
 from cfubench.opencode import PLAN_TIMEOUT_SECONDS
@@ -88,7 +87,8 @@ def unique_keys(pairs):
 def benchmark_defaults():
     """Expose only public benchmark defaults, never a run's arguments or credentials."""
     args = parser().parse_args(['benchmark'])
-    preset, tasks, _ = select_tasks(args)
+    preset = args.preset or 'mini'
+    tasks = PRESETS[preset]['tasks']
     fields = ('agent', 'hw_lang', 'plan_first', 'image', 'allow_network', 'repeats', 'jobs',
               'timeout', 'grade_timeout', 'max_llm_calls', 'max_total_tokens')
     return dict(preset=preset, task_count=len(tasks), max_checks=MAX_CHECKS,
