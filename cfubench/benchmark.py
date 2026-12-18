@@ -278,6 +278,8 @@ def build_child_command(args, spec: JobSpec, image_id: str) -> list[str]:
         argv += ["--config", str(Path(args.config).expanduser().resolve())]
     if args.prompt_file:
         argv += ["--prompt-file", str(Path(args.prompt_file).expanduser().resolve())]
+    if getattr(args, "plan_first", False):
+        argv.append("--plan-first")
     if args.allow_network:
         argv.append("--allow-network")
     if args.vivado_slots is not None:
@@ -831,6 +833,7 @@ def _summary(
         },
         "config": {
             "agent": args.agent,
+            "plan_first": bool(getattr(args, "plan_first", False)),
             "llm_config": getattr(args, "llm_config", None),
             "model": model,
             "hw_lang": args.hw_lang,

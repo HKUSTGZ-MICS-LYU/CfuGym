@@ -58,6 +58,25 @@ class PlatformImageTest(unittest.TestCase):
         network = argv.index("--network")
         self.assertEqual(argv[network + 1], "none")
 
+    def test_bwrap_sandbox_mounts_persistent_home_for_plan_first(self):
+        home = self.base / "home"
+        home.mkdir()
+        with mock.patch.object(opencode.shutil, "which", side_effect=lambda name: (
+                str(self.binary) if name == self.binary.name else "/usr/bin/bwrap")):
+            argv = opencode.sandbox(self.work, str(self.binary), home=home)
+        bind = argv.index("--bind")
+        self.assertEqual(argv[bind + 1:bind + 3], [str(home.resolve()), "/home/agent"])
+
+    def test_docker_sandbox_can_mount_work_read_only_for_plan(self):
+        argv = opencode.docker_sandbox(
+            self.base / "run", str(self.binary), image="img", container_name="c",
+            read_only_work=True,
+        )
+        self.assertIn(
+            "type=bind,source=" + str(self.base / "run/work") + ",target=/work,readonly",
+            argv,
+        )
+
     def test_run_image_records_digest_and_uses_scratch_selftest_contract(self):
         platform = self.base / "platform"
         platform.mkdir()

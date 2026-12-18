@@ -97,6 +97,16 @@ It records batch/preset/weights, config/image/platform digests, per-job
 `llm_usage.json` usage and elapsed time. This summary is local and unreviewed;
 it is never auto-imported into `leaderboard/results.json`.
 
+Add `--plan-first` to `run`, `run-and-grade`, `benchmark` or `repair` to run one
+OpenCode Plan-agent round before the Build-agent implementation. The plan and
+build phases share one OpenCode session, workspace, proxy budget and overall
+timeout; the plan phase is capped at 600 seconds. Its events are included in
+the run's `events.jsonl`, and `agent.json` records `plan_status`,
+`plan_exit_code`, `plan_elapsed_ms` and `plan_session_id`. Token/call budget is
+consumed across both phases; the plan phase mounts `/work` read-only and does
+not receive the `bench` control socket, and a plan-phase error stops before
+build starts.
+
 By default each job's `scratch/`, `home/`, `opencode-proxy.json` and Yosys
 private evaluation workspace are removed after it finishes. Vivado evaluation
 workspaces (including `grade_vivado/`) are retained as PPA evidence, and

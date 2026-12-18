@@ -262,6 +262,12 @@ class BenchmarkRunnerTest(unittest.TestCase):
         self.assertEqual(argv[argv.index("--llm-config") + 1],
                          str((self.base / "rel-llm.json").resolve()))
 
+    def test_plan_first_flag_is_forwarded_to_benchmark_children(self):
+        args = self.args("--plan-first")
+        spec = benchmark.JobSpec(index=0, task="crc32", repeat=1, run_id="batch-plan")
+        argv = benchmark.build_child_command(args, spec, "sha256:image")
+        self.assertIn("--plan-first", argv)
+
     def test_validation_rejects_missing_config_and_bad_vivado_slots(self):
         args = self.args("--tasks", "crc32")
         args.config = self.base / "missing.json"

@@ -224,6 +224,80 @@ class PilotTest(unittest.TestCase):
                     runs.seal(root)
                 self.assertFalse((root / 'submission.json').exists())
 
+    def test_plan_first_runs_plan_then_build_in_same_session(self):
+        root = self.base / 'plan-run'
+        root.mkdir()
+        calls = []
+
+        def fake_run(argv, **kwargs):
+            calls.append(argv)
+            kwargs['stdout'].write((
+                json.dumps({'type': 'step_start', 'sessionID': 'ses_plan_test'}) + '\n'
+            ).encode())
+            return SimpleNamespace(returncode=0)
+
+        with mock.patch.object(opencode, 'sandbox', return_value=['fake']) as sandbox, \
+             mock.patch.object(opencode.subprocess, 'run', side_effect=fake_run):
+            opencode.solve(root, 'TASK INSTRUCTION', binary='fake', model='local/fake',
+                           timeout=10, network=False, config=None, plan_first=True)
+        self.assertEqual(len(sandbox.call_args_list), 2)
+        plan_call, build_call = sandbox.call_args_list
+        self.assertEqual(plan_call.kwargs['home'], root / 'home')
+        self.assertTrue(plan_call.kwargs['read_only'])
+        self.assertIsNone(plan_call.kwargs['control_socket'])
+        self.assertEqual(build_call.kwargs['home'], root / 'home')
+        self.assertFalse(build_call.kwargs['read_only'])
+        self.assertTrue((root / 'home').is_dir())
+
+        self.assertEqual(len(calls), 2)
+        plan_argv, build_argv = calls
+        self.assertEqual(plan_argv[plan_argv.index('--agent') + 1], 'plan')
+        self.assertIn('PLAN PHASE ONLY', plan_argv[-1])
+        self.assertIn('TASK INSTRUCTION', plan_argv[-1])
+        self.assertEqual(build_argv[build_argv.index('--agent') + 1], 'build')
+        self.assertEqual(build_argv[build_argv.index('--session') + 1], 'ses_plan_test')
+        self.assertEqual(build_argv[-1], opencode.BUILD_PHASE_PROMPT)
+        events = (root / 'events.jsonl').read_text().splitlines()
+        self.assertEqual(len(events), 2)
+        agent = json.loads((root / 'agent.json').read_text())
+        self.assertEqual(agent['status'], 'completed')
+        self.assertTrue(agent['plan_first'])
+        self.assertEqual(agent['plan_status'], 'completed')
+        self.assertEqual(agent['plan_session_id'], 'ses_plan_test')
+
+    def test_plan_first_stops_when_plan_phase_errors(self):
+        root = self.base / 'plan-error-run'
+        root.mkdir()
+        calls = []
+
+        def fake_run(argv, **kwargs):
+            calls.append(argv)
+            kwargs['stdout'].write(
+                b'{"type":"error","sessionID":"ses_plan_error"}\n'
+            )
+            return SimpleNamespace(returncode=0)
+
+        with mock.patch.object(opencode, 'sandbox', return_value=['fake']), \
+             mock.patch.object(opencode.subprocess, 'run', side_effect=fake_run), \
+             self.assertRaisesRegex(ValueError, 'agent_error'):
+            opencode.solve(root, 'TASK', binary='fake', model='local/fake', timeout=10,
+                           network=False, config=None, plan_first=True)
+        self.assertEqual(len(calls), 1)
+        agent = json.loads((root / 'agent.json').read_text())
+        self.assertEqual((agent['status'], agent['plan_status']), ('agent_error', 'agent_error'))
+
+    def test_plan_first_cli_flag_is_available_on_all_solver_commands(self):
+        cases = (
+            ['run', '--task', 'crc32', '--plan-first'],
+            ['run', '--task', 'crc32', '--plan-first', '--image', 'img'],
+            ['run-and-grade', '--task', 'crc32', '--image', 'img', '--plan-first'],
+            ['benchmark', '--plan-first'],
+            ['repair', '--task', 'crc32', '--image', 'img', '--plan-first'],
+        )
+        for argv in cases:
+            with self.subTest(argv=argv):
+                self.assertTrue(cli.parser().parse_args(argv).plan_first)
+
     def test_grade_requires_explicit_trust_and_valid_id(self):
         with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
             cli.main(['grade', 'foo'])

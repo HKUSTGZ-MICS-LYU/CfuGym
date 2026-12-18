@@ -204,14 +204,16 @@ echo '{"type":"finish"}'
         args = SimpleNamespace(
             max_llm_calls=0, max_total_tokens=0, opencode_bin="opencode",
             timeout=1, allow_network=False, llm_config="local",
+            plan_first=True,
         )
         cfg = {"name": "local", "model": "locked/target", "api_key": "secret",
                "base_url": "https://upstream.invalid/v1", "api_mode": "chat"}
         with mock.patch.object(cli.llm_proxy, "LlmProxy", return_value=FakeProxy()), \
-             mock.patch.object(cli.opencode, "solve", side_effect=ValueError("agent_error")), \
+             mock.patch.object(cli.opencode, "solve", side_effect=ValueError("agent_error")) as solve, \
              mock.patch.object(cli.runs, "publish") as publish:
             with self.assertRaisesRegex(RuntimeError, "LLM budget exhausted: max_total_tokens"):
                 cli.run_with_proxy(root, "instruction", args, cfg)
+        self.assertTrue(solve.call_args.kwargs["plan_first"])
         publish.assert_called_once()
 
     def test_proxy_injects_budget_reminders_at_half_quarter_and_tenth(self):

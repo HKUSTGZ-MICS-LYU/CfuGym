@@ -74,6 +74,12 @@ python3 -m cfubench run-and-grade \
 
 `--run-id` is the experiment identifier; use a fresh ID for every repeat. `--hw-lang` and `--cost-backend` default to `spinal` and `yosys`. `--max-llm-calls` and `--max-total-tokens` are optional proxy limits (`0` means unlimited). For a different single task, only change `--task` and `--run-id`; to run the full Mini-5 batch in parallel use `cfubench benchmark --preset mini ...` above. `--image` requires access to the Docker daemon; if `/var/run/docker.sock` reports permission denied, use a user in the `docker` group or prefix the command with `sg docker -c '...'`.
 
+Add `--plan-first` to `run`, `run-and-grade`, `benchmark` or `repair` to run one OpenCode
+Plan-agent round before the Build-agent implementation. Both phases share the same
+OpenCode session, workspace, proxy budget and overall timeout; the plan phase is capped
+at 600 seconds, runs with a read-only workspace and no `bench submit` socket, and is
+instructed to return a plan only.
+
 ## Start here
 
 | Goal | Read |

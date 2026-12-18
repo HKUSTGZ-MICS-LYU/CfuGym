@@ -282,6 +282,7 @@ def dispatch(args, *, run_agent) -> dict:
         recipe = {
             "name": args.agent, "model": cfg["model"], "timeout": args.timeout,
             "network": args.allow_network, "custom_config": False,
+            "plan_first": bool(getattr(args, "plan_first", False)),
             "llm_config": llm_config.describe(cfg, args.llm_config),
         }
     else:
@@ -292,6 +293,7 @@ def dispatch(args, *, run_agent) -> dict:
         recipe = {
             "name": args.agent, "model": args.model, "timeout": args.timeout,
             "network": args.allow_network, "custom_config": bool(args.config),
+            "plan_first": bool(getattr(args, "plan_first", False)),
         }
     task = embench.Task(args.task, args.hw_lang, args.cost_backend, fpga_part=args.fpga_part,
                         target_frequency_mhz=args.target_frequency_mhz,

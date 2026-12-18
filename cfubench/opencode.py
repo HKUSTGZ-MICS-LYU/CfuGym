@@ -3,6 +3,7 @@
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import time
@@ -15,6 +16,53 @@ DOCKER_ENV_KEYS = (
     'PATH', 'HOME', 'DOCKER_HOST', 'DOCKER_CONTEXT', 'DOCKER_CONFIG',
     'DOCKER_TLS_VERIFY', 'DOCKER_CERT_PATH', 'XDG_RUNTIME_DIR',
 )
+
+PLAN_TIMEOUT_SECONDS = 600
+PLAN_PHASE_PREFIX = (
+    "PLAN PHASE ONLY. Do not edit workspace files, run build/submit commands, "
+    "or seal the submission yet. Inspect the task, platform, benchmark sources "
+    "and available checks, then produce a concise, actionable implementation "
+    "plan covering the CFU hardware, software integration, correctness "
+    "verification, and performance/cost target. The implementation phase will "
+    "follow in this same session.\n\n"
+)
+BUILD_PHASE_PROMPT = (
+    "The plan phase is complete. Now switch to implementation and execute the "
+    "plan to finish the original task in this workspace. Follow the original "
+    "task instructions and editable-file boundaries, run the required checks "
+    "and/or selftest, and use `bench submit` (or exit normally) to seal the "
+    "final answer."
+)
+
+
+def _inspect_events(path, start, end):
+    """Return (first valid session ID, provider error seen, oversized line)."""
+    session_id = None
+    error_seen = False
+    oversized = False
+    with path.open('rb') as log:
+        log.seek(start)
+        while end is None or log.tell() < end:
+            line = log.readline(4 * 1024 * 1024 + 1)
+            if not line:
+                break
+            if len(line) > 4 * 1024 * 1024:
+                oversized = True
+                break
+            try:
+                event = json.loads(line)
+            except (ValueError, UnicodeError):
+                continue
+            if not isinstance(event, dict):
+                continue
+            if session_id is None:
+                candidate = event.get('sessionID')
+                if (isinstance(candidate, str)
+                        and re.fullmatch(r'[A-Za-z0-9_-]{1,200}', candidate)):
+                    session_id = candidate
+            if event.get('type') == 'error':
+                error_seen = True
+    return session_id, error_seen, oversized
 
 
 def _docker_env():
@@ -37,16 +85,23 @@ def _docker_remove(container_name):
 
 
 def sandbox(work, binary, *, network=False, config=None, control_socket=None,
-            client_path=None, platform_repo=None):
+            client_path=None, platform_repo=None, home=None, read_only=False):
     executable = shutil.which(binary)
     if not executable or not Path(executable).is_file() or not shutil.which('bwrap'):
         raise ValueError('OpenCode and bubblewrap (bwrap) are required; no unsandboxed fallback')
     argv = [shutil.which('bwrap'), '--die-with-parent', '--new-session', '--unshare-all',
             '--cap-drop', 'ALL', '--proc', '/proc', '--dev', '/dev', '--tmpfs', '/tmp',
-            '--dir', '/home/agent', '--setenv', 'HOME', '/home/agent',
+            '--setenv', 'HOME', '/home/agent',
             '--setenv', 'PATH', '/opt/cfubench:/usr/local/bin:/usr/bin:/bin',
             '--setenv', 'OPENCODE_DISABLE_AUTOUPDATE', 'true',
             '--setenv', 'OPENCODE_DISABLE_MODELS_FETCH', 'true']
+    if home is not None:
+        home = Path(home)
+        if not home.is_dir():
+            raise ValueError('sandbox home directory does not exist')
+        argv += ['--dir', '/home', '--bind', str(home.resolve()), '/home/agent']
+    else:
+        argv += ['--dir', '/home/agent']
     for path in ('/usr', '/bin', '/lib', '/lib64', '/etc/ssl/certs', '/etc/hosts',
                  '/etc/nsswitch.conf', '/etc/resolv.conf', '/etc/localtime'):
         if Path(path).exists():
@@ -74,8 +129,10 @@ def sandbox(work, binary, *, network=False, config=None, control_socket=None,
         if not source.is_dir():
             raise ValueError('platform snapshot is missing')
         argv += ['--dir', '/platform', '--ro-bind', str(source.resolve()), '/platform/repo']
+    work_mount = '--ro-bind' if read_only else '--bind'
     return argv + ['--ro-bind', str(Path(executable).resolve()), '/opt/opencode',
-                   '--bind', str(work.resolve()), '/work', '--chdir', '/work', '--', '/opt/opencode']
+                   work_mount, str(work.resolve()), '/work', '--chdir', '/work',
+                   '--', '/opt/opencode']
 
 
 def docker_image_digest(image, *, platform_digest=None):
@@ -114,7 +171,7 @@ def docker_image_digest(image, *, platform_digest=None):
 
 
 def docker_sandbox(root, binary, *, image, container_name, network=False, config=None,
-                   control_socket=None):
+                   control_socket=None, read_only_work=False):
     """Build a Docker run command for the immutable solver image (Zone A)."""
     docker = shutil.which('docker')
     if not docker:
@@ -140,7 +197,8 @@ def docker_sandbox(root, binary, *, image, container_name, network=False, config
         '--network', 'host' if network else 'none',
         '--tmpfs', '/tmp:rw,exec,size=1g',
         '--workdir', '/work',
-        '--mount', f'type=bind,source={work},target=/work',
+        '--mount', (f'type=bind,source={work},target=/work'
+                    + (',readonly' if read_only_work else '')),
         '--mount', f'type=bind,source={scratch},target=/scratch',
         '--mount', f'type=bind,source={home},target=/home/agent',
         '--mount', f'type=bind,source={Path(executable).resolve()},target=/opt/opencode,readonly',
@@ -163,30 +221,133 @@ def docker_sandbox(root, binary, *, image, container_name, network=False, config
 
 
 def solve(root, instruction, *, binary, model, timeout, network, config,
-          control_socket=None, client_path=None, platform_repo=None, image=None):
+          control_socket=None, client_path=None, platform_repo=None, image=None,
+          plan_first=False):
     container_name = None
-    if image:
-        container_name = f'cfubench-{Path(root).name}-{uuid4().hex[:8]}'
-        command = docker_sandbox(root, binary, image=image, container_name=container_name,
-                                 network=network, config=config, control_socket=control_socket)
-    else:
-        command = sandbox(root / 'work', binary, network=network, config=config,
-                          control_socket=control_socket, client_path=client_path,
-                          platform_repo=platform_repo)
-    argv = command + ['run', '--standalone', '--format', 'json', '--auto', '--model', model, instruction]
+    docker_cli = bool(image)
+    def make_base_argv(*, plan_phase=False):
+        nonlocal container_name
+        control = None if plan_phase else control_socket
+        client = None if plan_phase else client_path
+        if docker_cli:
+            # Each phase gets its own one-shot container so --rm cleanup cannot
+            # race with the next phase's container name.
+            container_name = f'cfubench-{Path(root).name}-{uuid4().hex[:8]}'
+            command = docker_sandbox(
+                root, binary, image=image, container_name=container_name,
+                network=network, config=config, control_socket=control,
+                read_only_work=plan_phase,
+            )
+        else:
+            home = None
+            if plan_first:
+                home = root / 'home'
+                home.mkdir(mode=0o700, parents=True, exist_ok=True)
+            command = sandbox(
+                root / 'work', binary, network=network, config=config,
+                control_socket=control, client_path=client,
+                platform_repo=platform_repo, home=home, read_only=plan_phase,
+            )
+        return command + ['run', '--standalone', '--format', 'json', '--auto',
+                          '--model', model]
+
     start = time.monotonic()
+    deadline = start + timeout if timeout is not None else None
     status = 'agent_error'
     code = None
-    docker_cli = bool(image)
+    plan_meta = {}
+    session_id = None
     # Never inherit credentials, developer configuration, or the host's OpenCode server.
     with (root / 'events.jsonl').open('xb') as output, (root / 'stderr.log').open('xb') as err:
         try:
-            proc = subprocess.run(argv, stdin=subprocess.DEVNULL, stdout=output, stderr=err,
-                                  timeout=timeout,
-                                  env=_docker_env() if docker_cli else {'LANG': 'C.UTF-8'})
-            code = proc.returncode
-            if code == 0:
-                status = 'completed'
+            env = _docker_env() if docker_cli else {'LANG': 'C.UTF-8'}
+            events_path = root / 'events.jsonl'
+            if plan_first:
+                plan_start = time.monotonic()
+                plan_limit = None if deadline is None else min(
+                    PLAN_TIMEOUT_SECONDS, max(0.0, deadline - plan_start)
+                )
+                plan_exit = None
+                if plan_limit is not None and plan_limit <= 0:
+                    status = 'timeout'
+                else:
+                    plan_argv = make_base_argv(plan_phase=True) + [
+                        '--agent', 'plan', PLAN_PHASE_PREFIX + instruction,
+                    ]
+                    try:
+                        proc = subprocess.run(
+                            plan_argv, stdin=subprocess.DEVNULL, stdout=output, stderr=err,
+                            timeout=plan_limit, env=env,
+                        )
+                        plan_exit = proc.returncode
+                        code = plan_exit
+                    except subprocess.TimeoutExpired:
+                        status = 'timeout'
+                    output.flush()
+                    err.flush()
+                    plan_meta['elapsed_ms'] = round(1000 * (time.monotonic() - plan_start))
+                    plan_meta['exit_code'] = plan_exit
+                    plan_end = events_path.stat().st_size
+                    if status != 'timeout':
+                        sid, error_seen, oversized = _inspect_events(
+                            events_path, 0, plan_end
+                        )
+                        if oversized:
+                            status = 'oversized_event'
+                        elif error_seen or plan_exit != 0:
+                            status = 'agent_error'
+                        elif sid is None:
+                            status = 'agent_error'
+                        else:
+                            session_id = sid
+                            status = 'completed'
+                    plan_meta['status'] = status
+                if status != 'completed':
+                    plan_meta.setdefault('status', status)
+                    plan_meta.setdefault('exit_code', plan_exit)
+                    plan_meta.setdefault('elapsed_ms', round(
+                        1000 * (time.monotonic() - plan_start)))
+                else:
+                    remaining = None if deadline is None else max(
+                        0.0, deadline - time.monotonic())
+                    if remaining is not None and remaining <= 0:
+                        status = 'timeout'
+                        code = None
+                    else:
+                        code = None
+                        build_argv = make_base_argv(plan_phase=False) + [
+                            '--agent', 'build', '--session', session_id,
+                            BUILD_PHASE_PROMPT,
+                        ]
+                        try:
+                            proc = subprocess.run(
+                                build_argv, stdin=subprocess.DEVNULL, stdout=output,
+                                stderr=err, timeout=remaining, env=env,
+                            )
+                            code = proc.returncode
+                            if code == 0:
+                                status = 'completed'
+                            else:
+                                status = 'agent_error'
+                        except subprocess.TimeoutExpired:
+                            status = 'timeout'
+                        output.flush()
+                        err.flush()
+                        if status == 'completed':
+                            _sid, error_seen, oversized = _inspect_events(
+                                events_path, plan_end, None
+                            )
+                            if oversized:
+                                status = 'oversized_event'
+                            elif error_seen:
+                                status = 'agent_error'
+            else:
+                argv = make_base_argv() + [instruction]
+                proc = subprocess.run(argv, stdin=subprocess.DEVNULL, stdout=output, stderr=err,
+                                      timeout=timeout, env=env)
+                code = proc.returncode
+                if code == 0:
+                    status = 'completed'
         except subprocess.TimeoutExpired:
             status = 'timeout'
         finally:
@@ -194,19 +355,19 @@ def solve(root, instruction, *, binary, model, timeout, network, config,
                 _docker_remove(container_name)
     # Some clients emit provider errors in JSON while exiting successfully.
     if status == 'completed':
-        with (root / 'events.jsonl').open('rb') as log:
-            while line := log.readline(4 * 1024 * 1024 + 1):
-                if len(line) > 4 * 1024 * 1024:
-                    status = 'oversized_event'
-                    break
-                try:
-                    event = json.loads(line)
-                except (ValueError, UnicodeError):
-                    continue
-                if isinstance(event, dict) and event.get('type') == 'error':
-                    status = 'agent_error'
-                    break
+        _sid, error_seen, oversized = _inspect_events(root / 'events.jsonl', 0, None)
+        if oversized:
+            status = 'oversized_event'
+        elif error_seen:
+            status = 'agent_error'
     record = {'status': status, 'exit_code': code, 'elapsed_ms': round(1000 * (time.monotonic() - start))}
+    if plan_first:
+        record['plan_first'] = True
+        record['plan_status'] = plan_meta.get('status')
+        record['plan_exit_code'] = plan_meta.get('exit_code')
+        record['plan_elapsed_ms'] = plan_meta.get('elapsed_ms')
+        if session_id is not None:
+            record['plan_session_id'] = session_id
     runs.publish(root / 'agent.json', record)
     if status != 'completed':
         raise ValueError(f'OpenCode {status}; inspect private logs in {root}')

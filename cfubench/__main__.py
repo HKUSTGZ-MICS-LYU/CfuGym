@@ -39,6 +39,8 @@ def parser():
         if action in ('run', 'run-and-grade'):
             cmd.add_argument('--agent', choices=['opencode'], default='opencode')
             cmd.add_argument('--opencode-bin', default='opencode')
+            cmd.add_argument('--plan-first', action='store_true',
+                             help='run an OpenCode Plan-agent round before the Build-agent implementation')
             cmd.add_argument('--model', default=None, help='provider/model for a direct --config run')
             cmd.add_argument('--config', type=Path, help='dedicated solver-visible OpenCode JSON config')
             cmd.add_argument('--llm-config', default=None,
@@ -91,6 +93,8 @@ def parser():
     bench.add_argument('--prompt-file', type=Path, help='extra UTF-8 solver instructions')
     bench.add_argument('--agent', choices=['opencode'], default='opencode')
     bench.add_argument('--opencode-bin', default='opencode')
+    bench.add_argument('--plan-first', action='store_true',
+                       help='run an OpenCode Plan-agent round before the Build-agent implementation')
     bench.add_argument('--model', default=None, help='provider/model for a direct --config run')
     bench.add_argument('--config', type=Path, help='dedicated solver-visible OpenCode JSON config')
     bench.add_argument('--llm-config', default=None,
@@ -142,6 +146,8 @@ def parser():
     cmd.add_argument('--prompt-file', type=Path, help='extra UTF-8 solver instructions')
     cmd.add_argument('--agent', choices=['opencode'], default='opencode')
     cmd.add_argument('--opencode-bin', default='opencode')
+    cmd.add_argument('--plan-first', action='store_true',
+                     help='run an OpenCode Plan-agent round before the Build-agent implementation')
     cmd.add_argument('--model', default=None, help='provider/model for a direct --config run')
     cmd.add_argument('--config', type=Path, help='dedicated solver-visible OpenCode JSON config')
     cmd.add_argument('--llm-config', default=None,
@@ -212,7 +218,8 @@ def run_with_proxy(root: Path, instruction: str, args, cfg: dict, control=None,
                            config=config_path, network=args.allow_network,
                            control_socket=control.socket_path if control else None,
                            client_path=control.client_path if control else None,
-                           platform_repo=platform_repo, image=image)
+                           platform_repo=platform_repo, image=image,
+                           plan_first=bool(getattr(args, 'plan_first', False)))
         except Exception as exc:
             usage = proxy.snapshot_usage()
             if usage.budget_exhausted:
@@ -237,7 +244,8 @@ def run_managed(root: Path, instruction: str, args, cfg=None, platform_repo=None
             opencode.solve(root, instruction, binary=args.opencode_bin, model=args.model,
                            timeout=args.timeout, config=args.config, network=args.allow_network,
                            control_socket=control.socket_path, client_path=control.client_path,
-                           platform_repo=platform_repo, image=image)
+                           platform_repo=platform_repo, image=image,
+                           plan_first=bool(getattr(args, 'plan_first', False)))
 
 
 def _grade_environment_values(args):
@@ -332,6 +340,7 @@ def dispatch(args):
                     raise ValueError('LLM config has no model')
                 recipe = {'name': args.agent, 'model': cfg['model'], 'timeout': args.timeout,
                           'network': args.allow_network, 'custom_config': False,
+                          'plan_first': bool(getattr(args, 'plan_first', False)),
                           'llm_config': llm_config.describe(cfg, args.llm_config),
                           'budget': {'max_llm_calls': args.max_llm_calls,
                                      'max_total_tokens': args.max_total_tokens}}
@@ -341,7 +350,8 @@ def dispatch(args):
                 if not args.model or '/' not in args.model or args.model.startswith('-'):
                     raise ValueError('expected provider/model, or use --llm-config')
                 recipe = {'name': args.agent, 'model': args.model, 'timeout': args.timeout,
-                          'network': args.allow_network, 'custom_config': bool(args.config)}
+                          'network': args.allow_network, 'custom_config': bool(args.config),
+                          'plan_first': bool(getattr(args, 'plan_first', False))}
         platform_obj = None
         platform_info = None
         image_id = None
