@@ -123,6 +123,71 @@
           }
         }
       }
+    },
+    {
+      "model": "DeepSeek V4.1 Flash-1214",
+      "provider": "DeepSeek",
+      "agent": "opencode",
+      "language": "spinal",
+      "reasoning_effort": "high",
+      "plan_first": false,
+      "results": {
+        "nettle-sha256": {
+          "status": "passed",
+          "reference_cycles": 13876,
+          "cfu_cycles": 4273,
+          "num_cells": 22324,
+          "usage": {
+            "input_tokens": 3974946,
+            "cached_input_tokens": 3878272,
+            "output_tokens": 56148
+          }
+        },
+        "tarfind": {
+          "status": "passed",
+          "reference_cycles": 5676,
+          "cfu_cycles": 2183,
+          "num_cells": 5986,
+          "usage": {
+            "input_tokens": 5408965,
+            "cached_input_tokens": 5154816,
+            "output_tokens": 50201
+          }
+        },
+        "wikisort": {
+          "status": "passed",
+          "reference_cycles": 2011625,
+          "cfu_cycles": 1227885,
+          "num_cells": 42099,
+          "usage": {
+            "input_tokens": 5834208,
+            "cached_input_tokens": 5527040,
+            "output_tokens": 50652
+          }
+        },
+        "xgboost": {
+          "status": "passed",
+          "reference_cycles": 11243354,
+          "cfu_cycles": 571861,
+          "num_cells": 9787,
+          "usage": {
+            "input_tokens": 6226348,
+            "cached_input_tokens": 5787392,
+            "output_tokens": 96245
+          }
+        },
+        "picojpeg": {
+          "status": "passed",
+          "reference_cycles": 2348865,
+          "cfu_cycles": 1723112,
+          "num_cells": 5743,
+          "usage": {
+            "input_tokens": 4831033,
+            "cached_input_tokens": 4708480,
+            "output_tokens": 42683
+          }
+        }
+      }
     }
   ]
 }
