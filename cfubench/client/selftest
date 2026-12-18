@@ -10,6 +10,8 @@ private grading worker.
 
 import argparse
 import filecmp
+import fcntl
+import hashlib
 import os
 from pathlib import Path
 import re
@@ -27,6 +29,9 @@ SCRATCH = Path(os.environ.get("CFUBENCH_SCRATCH", "/scratch"))
 REPO = SCRATCH / "repo"
 RUN_REL = "agents/generated/selftest"
 LOGS = SCRATCH / "logs"
+SIM_ROOT = SCRATCH / "sim_cache"
+SW_STATE = SCRATCH / "sw_state"
+LOCK_PATH = SCRATCH / ".selftest.lock"
 VERIFIER_MARKER = "/* verify_benchmark body hidden from agent */"
 VERIFY_SIGNATURE = re.compile(r"\bverify_benchmark\s*\([^;{}]*\)\s*\{\s*$")
 MAIN = r'''#include <stdio.h>
@@ -50,6 +55,46 @@ int main(void) {
   return !correct;
 }
 '''
+UNIT_MAIN = r'''#include <stdio.h>
+#include <stdint.h>
+#include "support.h"
+#ifndef EMBENCH_NAME
+#define EMBENCH_NAME unit
+#endif
+#define CFUBENCH_STR2(x) #x
+#define CFUBENCH_STR(x) CFUBENCH_STR2(x)
+extern int cfu_unit_test(void);
+
+#ifdef USE_AGENT_CFU
+static unsigned int cfu_unit_status(void)
+{
+  unsigned int flags;
+  __asm__ volatile ("csrr %0, 0x801" : "=r" (flags) : : "memory");
+  return flags & 63u;
+}
+static void cfu_unit_clear_status(void)
+{
+  __asm__ volatile ("csrw 0x801, zero" : : : "memory");
+}
+#endif
+
+int main(void)
+{
+  unsigned int flags = 0;
+  initialise_board ();
+#ifdef USE_AGENT_CFU
+  cfu_unit_clear_status ();
+#endif
+  int rc = cfu_unit_test ();
+#ifdef USE_AGENT_CFU
+  flags = cfu_unit_status ();
+#endif
+  printf ("UNIT_SELFTEST rc=%d cfu_flags=%u\n", rc, flags);
+  return (rc != 0 || flags != 0u) ? 1 : 0;
+}
+'''
+_ACTIVE_LOGS = None
+_INVOCATION_DEADLINE = None
 
 
 def _log(message):
@@ -86,15 +131,38 @@ def _kill_group(proc, sig):
 def _clean_env():
     env = dict(os.environ)
     env["PATH"] = "/opt/toolchains/bin:/opt/cfubench:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+    env["SPINALSIM_WORKSPACE"] = str(SIM_ROOT)
     for key in ("JAVA_TOOL_OPTIONS", "_JAVA_OPTIONS", "JDK_JAVA_OPTIONS",
                 "LD_PRELOAD", "PYTHONSTARTUP", "PYTHONPATH"):
         env.pop(key, None)
     return env
 
 
+def _link_latest(label, path):
+    if _ACTIVE_LOGS is None:
+        return
+    try:
+        LOGS.mkdir(parents=True, exist_ok=True)
+        for link in (LOGS / f"selftest-{label}.log", LOGS / "latest"):
+            try:
+                link.unlink()
+            except OSError:
+                pass
+        os.symlink(path, LOGS / f"selftest-{label}.log")
+        os.symlink(_ACTIVE_LOGS, LOGS / "latest")
+    except OSError:
+        pass
+
+
 def _run(label, argv, timeout, *, cwd=None):
-    LOGS.mkdir(parents=True, exist_ok=True)
-    path = LOGS / f"selftest-{label}.log"
+    log_dir = _ACTIVE_LOGS or LOGS
+    log_dir.mkdir(parents=True, exist_ok=True)
+    path = log_dir / f"selftest-{label}.log"
+    if timeout is not None and timeout <= 0:
+        path.write_text("[budget exhausted before step started]\n", encoding="utf-8")
+        _log(f"[{label}] timeout: total budget exhausted; see {path}")
+        _link_latest(label, path)
+        return None, path
     _log(f"[{label}] running")
     start = time.monotonic()
     with path.open("w", encoding="utf-8") as stream:
@@ -129,6 +197,7 @@ def _run(label, argv, timeout, *, cwd=None):
             stream.write(f"\n[timeout after {timeout}s]\n")
             _kill_group(proc, signal.SIGKILL)
             _log(f"[{label}] timeout after {timeout}s; see {path}")
+            _link_latest(label, path)
             return None, path
         stream.write(output or "")
         stream.flush()
@@ -139,8 +208,10 @@ def _run(label, argv, timeout, *, cwd=None):
         tail = (output or "").splitlines()[-40:]
         if tail:
             _log("\n".join(tail))
+        _link_latest(label, path)
         return proc.returncode, path
     _log(f"[{label}] ok ({elapsed:.1f}s)")
+    _link_latest(label, path)
     return 0, path
 
 
@@ -156,7 +227,8 @@ def _copy_platform():
 
     if (REPO / "build.sbt").is_file():
         writable_tree(REPO)
-        _restore_platform_sources()
+        if _restore_platform_sources():
+            _invalidate_caches()
         return
     if REPO.exists():
         writable_tree(REPO)
@@ -164,6 +236,39 @@ def _copy_platform():
     _log("staging /platform/repo into /scratch/repo")
     shutil.copytree(PLATFORM, REPO, symlinks=True)
     writable_tree(REPO)
+
+
+def _invalidate_caches():
+    """Invalidate all solver-side caches after platform or harness tampering."""
+    for path in (SIM_ROOT / ".cache", SW_STATE):
+        if path.exists():
+            shutil.rmtree(path, ignore_errors=True)
+    if SIM_ROOT.is_dir():
+        for pattern in ("classpath-*.txt", "classpath-active.json"):
+            for path in SIM_ROOT.glob(pattern):
+                try:
+                    path.unlink()
+                except OSError:
+                    pass
+
+
+def _prune_sim_cache(keep=2):
+    cache = SIM_ROOT / ".cache"
+    if not cache.is_dir():
+        return
+    entries = []
+    try:
+        for path in cache.iterdir():
+            if path.is_dir():
+                try:
+                    entries.append((path.stat().st_mtime, path))
+                except OSError:
+                    pass
+    except OSError:
+        return
+    entries.sort(reverse=True)
+    for _mtime, path in entries[keep:]:
+        shutil.rmtree(path, ignore_errors=True)
 
 
 def _restore_platform_sources():
@@ -200,6 +305,7 @@ def _restore_platform_sources():
         restored.append(rel)
     preserved = {"target", ".bsp", ".bloop", ".metals"}
     removed = 0
+    unexpected_removed = 0
     for base, dirs, files in os.walk(REPO, topdown=True, followlinks=False):
         dirs[:] = [name for name in dirs if name not in preserved]
         base_path = Path(base)
@@ -212,6 +318,8 @@ def _restore_platform_sources():
             try:
                 target.unlink()
                 removed += 1
+                if not (relative == RUN_REL or relative.startswith(RUN_REL + "/")):
+                    unexpected_removed += 1
             except OSError:
                 pass
     if restored:
@@ -223,6 +331,7 @@ def _restore_platform_sources():
         )
     if removed:
         _log(f"discarded {removed} extra file(s) from the staged platform tree")
+    return bool(restored or unexpected_removed)
 
 
 def _copy_tree_sources(source, target):
@@ -262,9 +371,44 @@ def _public_source(text):
     return text, found
 
 
-def _stage(task, language):
+def _header_manifest(cfg):
+    digest = hashlib.sha256()
+    for path in sorted(cfg.rglob("*")):
+        if not path.is_file() or path.suffix.lower() not in (".h", ".hpp", ".inc"):
+            continue
+        digest.update(path.relative_to(cfg).as_posix().encode())
+        digest.update(b"\0")
+        try:
+            digest.update(path.read_bytes())
+        except OSError:
+            digest.update(b"<missing>")
+        digest.update(b"\0")
+    return digest.hexdigest()
+
+
+def _stage(task, language, mode="full"):
+    run_root = REPO / RUN_REL
+    cfg_guess = run_root / "workspace" / f"embench_{task}" / "cfu"
+    state_root = SW_STATE / f"{task}-{language}"
+    state_root.mkdir(parents=True, exist_ok=True)
+    for old_build in sorted(cfg_guess.glob("build*")):
+        if not old_build.is_dir():
+            continue
+        target = state_root / old_build.name
+        if target.exists():
+            shutil.rmtree(target)
+        shutil.move(str(old_build), str(target))
     _copy_platform()
     run_root = REPO / RUN_REL
+    cfg_guess = run_root / "workspace" / f"embench_{task}" / "cfu"
+    build_name = "build-unit" if mode == "unit" else "build"
+    saved_build = state_root / build_name
+    manifest_path = state_root / f"{build_name}.manifest"
+    previous_manifest = None
+    try:
+        previous_manifest = manifest_path.read_text(encoding="utf-8").strip()
+    except OSError:
+        pass
     if run_root.exists():
         shutil.rmtree(run_root)
     work = run_root / "workspace"
@@ -284,6 +428,7 @@ def _stage(task, language):
     cfg = work / f"embench_{task}" / "cfu"
     for name in ("src", "support", "board", "include"):
         (cfg / name).mkdir(parents=True)
+    (work / "soc").mkdir(parents=True, exist_ok=True)
     _copy_tree_sources(WORK / "src", cfg / "src")
     masked = False
     for path in sorted((cfg / "src").glob("*.c")):
@@ -300,16 +445,30 @@ def _stage(task, language):
     for name in ("boardsupport.c", "boardsupport.h", "embench_obs.h"):
         shutil.copy2(PLATFORM / "sw/embench" / name, cfg / "board" / name)
     (cfg / "embench_main.c").write_text(MAIN, encoding="utf-8")
+    current_manifest = hashlib.sha256(
+        (build_name + "\n" + _header_manifest(cfg)).encode("utf-8")
+    ).hexdigest()
+    if saved_build.is_dir() and previous_manifest == current_manifest:
+        shutil.move(str(saved_build), str(cfg / build_name))
+    elif saved_build.exists():
+        shutil.rmtree(saved_build, ignore_errors=True)
+    state_root.mkdir(parents=True, exist_ok=True)
+    manifest_path.write_text(current_manifest + "\n", encoding="utf-8")
     return cfg
 
 
-def _sbt_prefix(language):
+def _overlay_settings(language):
     settings = []
     if language == "spinal":
         settings += [
             f'set Compile/unmanagedSourceDirectories += (Compile/baseDirectory).value / "{RUN_REL}/workspace/design"',
             'set Compile/unmanagedSources := AgentCfuSourceFilter.sources((Compile/unmanagedSourceDirectories).value)',
         ]
+    return settings
+
+
+def _sbt_prefix(language):
+    settings = _overlay_settings(language)
     settings.append(
         f'set run / baseDirectory := (Compile/baseDirectory).value / "{RUN_REL}/workspace/soc"'
     )
@@ -326,7 +485,7 @@ def _gen_flags(language, frequency):
     return flags
 
 
-def _software_command(task, cfg):
+def _software_command(task, cfg, build_name="build"):
     cfg_rel = cfg.relative_to(REPO).as_posix()
     rel = os.path.relpath(cfg_rel, "sw")
     sources = f"{rel}/src/*.c {rel}/support/beebsc.c {rel}/board/boardsupport.c"
@@ -344,10 +503,210 @@ def _software_command(task, cfg):
         flags += ["-T", "/dev/null"]
     return [
         "make", "-C", "sw", "TARGET=vexii_soc", "MARCH=rv32imc_zicsr_zifencei",
-        "NO_INLINE=0", f"MAIN={rel}/embench_main", f"BUILD={rel}/build",
+        "NO_INLINE=0", f"MAIN={rel}/embench_main", f"BUILD={rel}/{build_name}",
         f"EXTRA_SOURCES={sources}", f"EXTRA_INCLUDES={includes}",
         f"EXTRA_CFLAGS={' '.join(flags)}", "compile",
     ]
+
+
+def _unit_software_command(task, cfg, *, link_workload):
+    cfg_rel = cfg.relative_to(REPO).as_posix()
+    rel = os.path.relpath(cfg_rel, "sw")
+    sources = f"{rel}/unit_test.c {rel}/support/beebsc.c {rel}/board/boardsupport.c"
+    if link_workload:
+        sources += f" {rel}/src/*.c"
+    includes = f"{rel}/include {rel}/src {rel}/support {rel}/board"
+    flags = [
+        "-DHAVE_BOARDSUPPORT_H", "-DWARMUP_HEAT=1", "-DGLOBAL_SCALE_FACTOR=1",
+        "-DEMBENCH_NAME=unit", "-DUSE_AGENT_CFU", "-std=gnu11",
+        "-mno-relax", "-DUSE_GP",
+    ]
+    if any(Path("/usr/lib/gcc/riscv64-unknown-elf").glob("*/picolibc.specs")):
+        flags += ["--specs=picolibc.specs", "-T", "/dev/null"]
+    return [
+        "make", "-C", "sw", "TARGET=vexii_soc", "MARCH=rv32imc_zicsr_zifencei",
+        "NO_INLINE=0", f"MAIN={rel}/unit_main", f"BUILD={rel}/build-unit",
+        f"EXTRA_SOURCES={sources}", f"EXTRA_INCLUDES={includes}",
+        f"EXTRA_CFLAGS={' '.join(flags)}", "compile",
+    ]
+
+
+def _resolve_unit_test(raw):
+    root = (SCRATCH / "dev_tests").resolve()
+    path = Path(raw)
+    if not path.is_absolute():
+        path = Path.cwd() / path
+    if path.is_symlink():
+        raise ValueError("unit test must not be a symlink")
+    try:
+        resolved = path.resolve(strict=True)
+    except OSError as exc:
+        raise ValueError(f"unit test not found: {raw}") from exc
+    if not resolved.is_relative_to(root) or not resolved.is_file():
+        raise ValueError("unit test must be a regular file under /scratch/dev_tests")
+    return resolved
+
+
+def _classpath_key(language):
+    digest = hashlib.sha256(language.encode("utf-8"))
+    if language == "spinal":
+        for name in ("AgentCfu.scala", "AgentCfuFiber.scala"):
+            source = WORK / "design" / name
+            digest.update(name.encode("utf-8"))
+            digest.update(source.read_bytes() if source.is_file() else b"")
+    return digest.hexdigest()[:24]
+
+
+def _sim_classpath(language, timeout):
+    state_path = SIM_ROOT / "classpath-active.json"
+    key = _classpath_key(language)
+    cached = ""
+    try:
+        import json
+        state = json.loads(state_path.read_text(encoding="utf-8"))
+        if isinstance(state, dict) and state.get("key") == key:
+            cached = str(state.get("classpath") or "")
+    except (OSError, ValueError):
+        cached = ""
+    if cached and all(Path(item).exists() for item in cached.split(os.pathsep)):
+        return cached
+    code, log = _run(
+        "classpath",
+        _sbt_prefix(language) + ["export Runtime / fullClasspath"],
+        timeout,
+        cwd=REPO,
+    )
+    if code:
+        return None
+    lines = []
+    for line in log.read_text(errors="replace").splitlines():
+        line = line.strip()
+        if not line.startswith("/") or os.pathsep not in line:
+            continue
+        parts = line.split(os.pathsep)
+        if len(parts) > 1 and all(
+            part.startswith("/") and " " not in part for part in parts
+        ):
+            lines.append(line)
+    if len(lines) != 1:
+        _log("classpath export did not yield one classpath line; falling back to sbt")
+        return None
+    classpath = lines[0]
+    SIM_ROOT.mkdir(parents=True, exist_ok=True)
+    import json
+    state_path.write_text(
+        json.dumps({"key": key, "classpath": classpath}, sort_keys=True) + "\n",
+        encoding="utf-8",
+    )
+    return classpath
+
+
+def _run_sim(language, flags, timeout, deadline=None):
+    SIM_ROOT.mkdir(parents=True, exist_ok=True)
+    classpath = _sim_classpath(language, _budgeted_timeout(deadline, timeout))
+    if classpath:
+        code, log = _run(
+            "sim",
+            ["java", "-Xss16M", "-cp", classpath,
+             "vexiiriscv.soc.mico.MiCoSocSim", *flags],
+            _budgeted_timeout(deadline, timeout),
+            cwd=REPO,
+        )
+    else:
+        code, log = _run(
+            "sim",
+            _sbt_prefix(language) + [
+                "runMain vexiiriscv.soc.mico.MiCoSocSim " + " ".join(flags)
+            ],
+            _budgeted_timeout(deadline, timeout),
+            cwd=REPO,
+        )
+    if code == 0:
+        _prune_sim_cache()
+    return code, log
+
+
+def _yosys_script(files, top, out_dir):
+    lines = ["# Auto-generated by cfubench selftest"]
+    for path in files:
+        lines.append(f"read_verilog -sv {path}")
+    lines += [
+        f"hierarchy -check -top {top}",
+        "proc", "opt", "fsm", "opt", "memory", "opt", "techmap", "opt",
+        "abc -fast", "opt", "flatten", "opt", "clean", "check",
+        f"tee -o {out_dir / 'stat.txt'} stat -top {top}",
+        f"tee -o {out_dir / 'stat.json'} stat -json -top {top}",
+    ]
+    return "\n".join(lines) + "\n"
+
+
+def _run_hw(language, timeout, deadline=None, *, with_yosys):
+    rtl_dir = SCRATCH / "hw_out" / "rtl"
+    if rtl_dir.exists():
+        shutil.rmtree(rtl_dir, ignore_errors=True)
+    rtl_dir.mkdir(parents=True, exist_ok=True)
+    argv = ["sbt", "-batch", *_overlay_settings(language),
+            f"runMain vexiiriscv.soc.mico.GenAgentCfu --out-dir {rtl_dir}"]
+    if language in ("verilog", "amaranth"):
+        argv[-1] += f" --agent-cfu-verilog {RUN_REL}/workspace/design/AgentCfuVerilog.v"
+    code, _ = _run("hw", argv, _budgeted_timeout(deadline, timeout), cwd=REPO)
+    if code:
+        return 1
+    files = sorted(
+        path for path in rtl_dir.rglob("*")
+        if path.is_file() and path.suffix in {".v", ".sv", ".vh", ".svh"}
+    )
+    if not files:
+        _log("hardware generation produced no RTL files")
+        return 1
+    cells = None
+    if with_yosys:
+        yosys_dir = SCRATCH / "hw_out" / "yosys"
+        if yosys_dir.exists():
+            shutil.rmtree(yosys_dir, ignore_errors=True)
+        yosys_dir.mkdir(parents=True, exist_ok=True)
+        script = SCRATCH / "hw_out" / "yosys.ys"
+        script.write_text(_yosys_script(files, "AgentCfu", yosys_dir), encoding="utf-8")
+        code, _ = _run(
+            "yosys",
+            ["yosys", "-q", "-s", str(script)],
+            _budgeted_timeout(deadline, timeout),
+            cwd=REPO,
+        )
+        if code:
+            return 1
+        try:
+            import json
+            data = json.loads((yosys_dir / "stat.json").read_text(encoding="utf-8"))
+            modules = data.get("modules", {}) if isinstance(data, dict) else {}
+            module = modules.get("\\AgentCfu") or modules.get("AgentCfu")
+            if isinstance(module, dict):
+                cells = module.get("num_cells")
+        except (OSError, ValueError):
+            cells = None
+        if isinstance(cells, int):
+            _log(f"SELFTEST_HW cells={cells}")
+    _log(
+        f"PUBLIC SELF-TEST ONLY: hw_lang={language} mode=hw "
+        f"rtl_files={len(files)} status=passed"
+    )
+    return 0
+
+
+def _acquire_lock():
+    LOCK_PATH.parent.mkdir(parents=True, exist_ok=True)
+    handle = LOCK_PATH.open("a+")
+    fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
+    return handle
+
+
+def _budgeted_timeout(deadline, limit):
+    if deadline is None:
+        return float(limit)
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        return 0.0
+    return max(0.0, min(float(limit), remaining))
 
 
 def main(argv=None):
@@ -355,57 +714,158 @@ def main(argv=None):
     parser.add_argument("--task", required=True, help="Embench task name")
     parser.add_argument("--hw-lang", required=True, choices=("spinal", "verilog", "amaranth"))
     parser.add_argument("--frequency-mhz", type=float, default=100.0)
-    parser.add_argument("--timeout", type=int, default=900, help="seconds per build/simulation step")
+    parser.add_argument("--mode", choices=("sw", "unit", "hw", "full"), default="full")
+    parser.add_argument("--test", help="unit test source under /scratch/dev_tests (mode unit)")
+    parser.add_argument("--link-workload", action="store_true",
+                        help="compile /work/src sources into the unit-test ELF")
+    parser.add_argument("--with-yosys", action="store_true",
+                        help="run Yosys cell estimate in mode hw")
+    parser.add_argument("--check-soc-gen", action="store_true",
+                        help="also run MiCoSocGen in mode full")
+    parser.add_argument("--timeout", type=int, default=None,
+                        help="seconds per build/simulation step (mode default when omitted)")
+    parser.add_argument("--total-timeout", type=int, default=None,
+                        help="total wall-clock limit for this selftest invocation")
     args = parser.parse_args(argv)
     if not re.fullmatch(r"[a-z0-9][a-z0-9-]*", args.task):
         parser.error("invalid task name")
+    if args.mode == "unit" and not args.test:
+        parser.error("--mode unit requires --test /scratch/dev_tests/<file>.c")
+    if args.test and args.mode != "unit":
+        parser.error("--test requires --mode unit")
+    if args.link_workload and args.mode != "unit":
+        parser.error("--link-workload requires --mode unit")
+    if args.with_yosys and args.mode != "hw":
+        parser.error("--with-yosys requires --mode hw")
     if not PLATFORM.is_dir() or not (WORK / "design").is_dir():
         parser.error("this helper must run inside the solver image with /platform/repo and /work")
+    mode_limits = {
+        "sw": (60, 120),
+        "unit": (120, 240),
+        "hw": (300, 600),
+        "full": (300, 900),
+    }
+    default_step, default_total = mode_limits[args.mode]
+    step_timeout = int(args.timeout if args.timeout is not None else default_step)
+    total_timeout = int(args.total_timeout if args.total_timeout is not None else default_total)
+    if step_timeout <= 0 or total_timeout <= 0:
+        parser.error("timeouts must be positive")
+    deadline = time.monotonic() + total_timeout
     _seed_caches()
+    lock = _acquire_lock()
+    global _ACTIVE_LOGS
     try:
-        cfg = _stage(args.task, args.hw_lang)
+        LOGS.mkdir(parents=True, exist_ok=True)
+        _ACTIVE_LOGS = LOGS / (
+            f"selftest-{args.mode}-{time.strftime('%Y%m%d-%H%M%S')}-{os.getpid()}"
+        )
+        SIM_ROOT.mkdir(parents=True, exist_ok=True)
+        cfg = _stage(args.task, args.hw_lang, args.mode)
         design = REPO / RUN_REL / "workspace/design"
-        if args.hw_lang == "amaranth":
+        if args.hw_lang == "amaranth" and args.mode in ("full", "unit", "hw"):
             emitter = PLATFORM / "src/main/python/amaranth_cfu/emit_agent_cfu_amaranth.py"
             code, _ = _run("amaranth-emit", [
                 sys.executable, str(emitter), "--src", str(design / "AgentCfuAmaranth.py"),
                 "--out", str(design / "AgentCfuVerilog.v"),
-            ], args.timeout, cwd=REPO)
+            ], _budgeted_timeout(deadline, step_timeout), cwd=REPO)
             if code:
                 return 1
-        (REPO / RUN_REL / "workspace/soc").mkdir(parents=True)
+        if args.mode == "sw":
+            code, _ = _run("sw", _software_command(args.task, cfg),
+                           _budgeted_timeout(deadline, step_timeout), cwd=REPO)
+            if code:
+                return 1
+            _log(
+                f"PUBLIC SELF-TEST ONLY: task={args.task} hw_lang={args.hw_lang} "
+                "mode=sw status=passed"
+            )
+            return 0
+        if args.mode == "hw":
+            return _run_hw(args.hw_lang, step_timeout, deadline=deadline,
+                           with_yosys=args.with_yosys)
+        if args.mode == "unit":
+            test_path = _resolve_unit_test(args.test)
+            shutil.copy2(test_path, cfg / "unit_test.c")
+            (cfg / "unit_main.c").write_text(UNIT_MAIN, encoding="utf-8")
+            code, _ = _run(
+                "unit-build",
+                _unit_software_command(args.task, cfg,
+                                       link_workload=args.link_workload),
+                _budgeted_timeout(deadline, step_timeout),
+                cwd=REPO,
+            )
+            if code:
+                return 1
+            elf = cfg / "unit_main.elf"
+            if not elf.is_file():
+                _log("unit build produced no unit_main.elf")
+                return 1
+            flags = ["--load-elf", str(elf), *_gen_flags(args.hw_lang, args.frequency_mhz)]
+            code, log = _run_sim(args.hw_lang, flags, step_timeout, deadline=deadline)
+            text = log.read_text(errors="replace") if log and Path(log).is_file() else ""
+            matches = list(re.finditer(r"UNIT_SELFTEST rc=(-?\d+) cfu_flags=(\d+)", text))
+            if not matches:
+                _log("unit simulation did not reach the UNIT_SELFTEST marker; see the log")
+                return 1
+            match = matches[-1]
+            rc = int(match.group(1))
+            cfu_flags = int(match.group(2))
+            if rc != 0 or cfu_flags != 0 or code != 0:
+                _log(
+                    f"PUBLIC SELF-TEST ONLY: task={args.task} hw_lang={args.hw_lang} "
+                    f"mode=unit status=failed rc={rc} cfu_flags={cfu_flags}"
+                )
+                return 1
+            _log(
+                f"PUBLIC SELF-TEST ONLY: task={args.task} hw_lang={args.hw_lang} "
+                "mode=unit status=passed"
+            )
+            return 0
+        (REPO / RUN_REL / "workspace/soc").mkdir(parents=True, exist_ok=True)
         flags = _gen_flags(args.hw_lang, args.frequency_mhz)
-        prefix = _sbt_prefix(args.hw_lang)
-        code, _ = _run("soc", prefix + [
-            "runMain vexiiriscv.soc.mico.MiCoSocGen " + " ".join(flags)
-        ], args.timeout, cwd=REPO)
-        if code:
-            return 1
-        code, _ = _run("software", _software_command(args.task, cfg), args.timeout, cwd=REPO)
+        if args.check_soc_gen:
+            code, _ = _run(
+                "soc",
+                _sbt_prefix(args.hw_lang) + [
+                    "runMain vexiiriscv.soc.mico.MiCoSocGen " + " ".join(flags)
+                ],
+                _budgeted_timeout(deadline, step_timeout),
+                cwd=REPO,
+            )
+            if code:
+                return 1
+        code, _ = _run("software", _software_command(args.task, cfg),
+                       _budgeted_timeout(deadline, step_timeout), cwd=REPO)
         if code:
             return 1
         elf = cfg / "embench_main.elf"
         if not elf.is_file():
             _log("simulation skipped: software build produced no ELF")
             return 1
-        sim_flags = [
-            "--load-elf", str(elf), *flags,
-        ]
-        code, log = _run("sim", prefix + [
-            "runMain vexiiriscv.soc.mico.MiCoSocSim " + " ".join(sim_flags)
-        ], args.timeout, cwd=REPO)
+        code, log = _run_sim(
+            args.hw_lang,
+            ["--load-elf", str(elf), *flags],
+            step_timeout,
+            deadline=deadline,
+        )
         if code:
             return 1
         text = log.read_text(errors="replace")
         if "PUBLIC_SELFTEST" not in text or "verify=1" not in text:
             _log("simulation did not reach the public self-test marker; see the log")
             return 1
-        _log(f"PUBLIC SELF-TEST ONLY: task={args.task} hw_lang={args.hw_lang} status=passed")
-        _log(f"logs: {LOGS}")
+        _log(f"PUBLIC SELF-TEST ONLY: task={args.task} hw_lang={args.hw_lang} mode=full status=passed")
+        _log(f"logs: {_ACTIVE_LOGS}")
         return 0
     except (ValueError, OSError, subprocess.SubprocessError) as exc:
         _log(f"self-test error: {exc}")
         return 2
+    finally:
+        try:
+            lock.close()
+        except OSError:
+            pass
+        _ACTIVE_LOGS = None
 
 
 if __name__ == "__main__":

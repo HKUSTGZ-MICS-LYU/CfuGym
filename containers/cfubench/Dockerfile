@@ -52,11 +52,12 @@ RUN mkdir -p /opt/toolchains/bin /opt/toolchains/cache /opt/cfubench /platform \
       printf '#!/bin/sh\nexec %s "$@"\n' "$target" > "/opt/toolchains/bin/$tool"; \
       chmod 0755 "/opt/toolchains/bin/$tool"; \
     done \
- && touch /opt/opencode /config/opencode.json /run/cfubench/control.sock
+ && touch /opt/opencode /config/opencode.json /run/cfubench/control.sock /run/cfubench/llm.sock
 
 ENV HOME=/home/agent \
     TMPDIR=/scratch/tmp \
     PATH=/opt/toolchains/bin:/opt/cfubench:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
+    CFUBENCH_LLM_RELAY_PORT=18080 \
     SBT_OPTS="-Dsbt.boot.directory=/home/agent/.sbt/boot -Dsbt.ivy.home=/home/agent/.ivy2" \
     COURSIER_CACHE=/home/agent/.cache/coursier \
     LANG=C.UTF-8 \
@@ -64,11 +65,6 @@ ENV HOME=/home/agent \
     OPENCODE_DISABLE_MODELS_FETCH=true
 
 COPY platform/repo /platform/repo
-COPY client/bench /opt/cfubench/bench
-COPY client/selftest /opt/cfubench/selftest
-COPY client/entrypoint /opt/cfubench/entrypoint
-RUN chmod 0755 /opt/cfubench/bench /opt/cfubench/selftest /opt/cfubench/entrypoint \
- && chmod 0777 /home/agent /scratch /scratch/tmp
 
 # Prewarm the sbt/Coursier/Ivy caches under /opt/toolchains/cache. The
 # temporary platform copy is removed; the source snapshot stays under
@@ -81,6 +77,13 @@ RUN mkdir -p /opt/toolchains/cache/sbt/boot /opt/toolchains/cache/coursier /opt/
     sbt -batch compile \
  && cd / && rm -rf /tmp/prewarm \
  && chmod -R a-w /opt/toolchains/cache
+
+COPY client/bench /opt/cfubench/bench
+COPY client/selftest /opt/cfubench/selftest
+COPY client/llm-relay /opt/cfubench/llm-relay
+COPY client/entrypoint /opt/cfubench/entrypoint
+RUN chmod 0755 /opt/cfubench/bench /opt/cfubench/selftest /opt/cfubench/llm-relay /opt/cfubench/entrypoint \
+ && chmod 0777 /home/agent /scratch /scratch/tmp
 
 ARG PLATFORM_MANIFEST_DIGEST=unknown
 LABEL org.opencontainers.image.title="cfubench solver toolchain" \

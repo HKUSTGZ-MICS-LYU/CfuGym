@@ -121,11 +121,6 @@ def _validate_common_args(args, tasks: list[str]) -> str:
     if args.llm_config:
         if args.config or args.model:
             raise ValueError("--llm-config cannot be combined with --config or --model")
-        if not args.allow_network:
-            raise ValueError(
-                "--llm-config uses a localhost proxy; pass --allow-network to let the "
-                "sandbox reach it"
-            )
         cfg = llm_config.load_config(embench.ROOT, args.llm_config)
         if not cfg.get("model"):
             raise ValueError("LLM config has no model")
@@ -702,6 +697,7 @@ def _job_record(args, state: JobState, *, returncode: int | None, cancelled: boo
         "exit_code": returncode,
         "cleaned": cleaned,
         "error": error,
+        **runs.network_metadata(run_root),
     }
 
 
@@ -729,6 +725,11 @@ def _cancelled_record(spec: JobSpec) -> dict:
         "exit_code": None,
         "cleaned": False,
         "error": None,
+        "network_mode": None,
+        "network_track": None,
+        "web_tools_used": [],
+        "taint_reasons": [],
+        "tainted": False,
     }
 
 
@@ -842,6 +843,11 @@ def _summary(
             "image_digest": image_digest,
             "platform_manifest_digest": platform_digest,
             "allow_network": bool(args.allow_network),
+            "network_mode": (
+                "host" if args.allow_network
+                else ("proxy_only" if args.llm_config else "none")
+            ),
+            "network_track": "open" if args.allow_network else "closed",
             "timeout": args.timeout,
             "grade_timeout": args.grade_timeout,
         },

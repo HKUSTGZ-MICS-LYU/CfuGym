@@ -17,7 +17,7 @@ import sys
 import time
 from uuid import uuid4
 
-from . import embench, llm_config, opencode, platform_snapshot, runs, storage
+from . import embench, llm_config, llm_proxy, opencode, platform_snapshot, runs, storage
 
 
 FEEDBACK_SCHEMA = "cfubench-repair-feedback/1"
@@ -274,14 +274,15 @@ def dispatch(args, *, run_agent) -> dict:
     if args.llm_config:
         if args.config or args.model:
             raise ValueError("--llm-config cannot be combined with --config or --model")
-        if not args.allow_network:
-            raise ValueError("--llm-config uses a localhost proxy; pass --allow-network to let the sandbox reach it")
         cfg = llm_config.load_config(Path(__file__).resolve().parents[1], args.llm_config)
         if not cfg.get("model"):
             raise ValueError("LLM config has no model")
         recipe = {
             "name": args.agent, "model": cfg["model"], "timeout": args.timeout,
-            "network": args.allow_network, "custom_config": False,
+            "network": args.allow_network,
+            "network_mode": "host" if args.allow_network else "proxy_only",
+            "network_track": "open" if args.allow_network else "closed",
+            "custom_config": False,
             "plan_first": bool(getattr(args, "plan_first", False)),
             "llm_config": llm_config.describe(cfg, args.llm_config),
         }
@@ -292,7 +293,10 @@ def dispatch(args, *, run_agent) -> dict:
             raise ValueError("expected provider/model, or use --llm-config")
         recipe = {
             "name": args.agent, "model": args.model, "timeout": args.timeout,
-            "network": args.allow_network, "custom_config": bool(args.config),
+            "network": args.allow_network,
+            "network_mode": "host" if args.allow_network else "none",
+            "network_track": "open" if args.allow_network else "closed",
+            "custom_config": bool(args.config),
             "plan_first": bool(getattr(args, "plan_first", False)),
         }
     task = embench.Task(args.task, args.hw_lang, args.cost_backend, fpga_part=args.fpga_part,
@@ -338,6 +342,11 @@ def dispatch(args, *, run_agent) -> dict:
         f"Run `selftest --task {task.name} --hw-lang {task.hw_lang} "
         f"--frequency-mhz {task.target_frequency_mhz:g}` in the sandbox for a public "
         "compile/simulation check (it uses a public verifier stub and is not official grading). "
+        "Use `--mode sw` for fast compile/link checks, `--mode unit --test "
+        "/scratch/dev_tests/<name>.c [--link-workload]` for fast scalar-vs-CFU unit simulation, "
+        "`--mode hw [--with-yosys]` for hardware/Yosys cell estimates, and `--mode full` "
+        "(default) for the public Embench smoke test. Put self-tests under "
+        "/scratch/dev_tests; /scratch is never part of the submission or official grading. "
     )
     originals, _ = task.sources()
     allowed_editable = set(originals)
@@ -386,6 +395,13 @@ def dispatch(args, *, run_agent) -> dict:
                 previous_feedback, round_number=round_number - 1,
                 max_rounds=args.max_rounds, mode=args.mode,
             )
+        extra += llm_proxy.format_budget_instruction(
+            timeout_s=args.timeout,
+            max_llm_calls=remaining_calls if args.llm_config else None,
+            max_total_tokens=remaining_tokens if args.llm_config else None,
+            track_max_llm_calls=args.max_llm_calls if args.llm_config else None,
+            track_max_total_tokens=args.max_total_tokens if args.llm_config else None,
+        )
         record = {
             "round": round_number,
             "run_id": round_id,

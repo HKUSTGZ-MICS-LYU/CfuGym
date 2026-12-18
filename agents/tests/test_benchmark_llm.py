@@ -125,6 +125,10 @@ class LlmConfigAndProxyTest(unittest.TestCase):
             self.assertEqual((usage.calls, usage.total_tokens), (2, 28))
             self.assertTrue(usage.budget_exhausted)
 
+    def test_opencode_config_denies_web_tools(self):
+        config = llm_config.opencode_config(port=18080, model="m", token="t")
+        self.assertEqual(config["permission"], {"webfetch": "deny", "websearch": "deny"})
+
     def test_opencode_proxy_wiring_never_mounts_upstream_secret(self):
         if not shutil.which("bwrap"):
             self.skipTest("requires Linux bubblewrap")
@@ -172,13 +176,13 @@ echo '{"type":"finish"}'
         self.assertEqual(usage["usage"]["calls"], 1)
         self.assertEqual(usage["config"]["model"], "locked/target")
 
-    def test_llm_config_requires_network_and_does_not_use_secret_in_sandbox(self):
+    def test_llm_config_closed_mode_requires_image_and_does_not_create_run(self):
         with mock.patch.object(cli, "opencode", mock.Mock()) as agent:
             args = cli.parser().parse_args([
                 "run", "--task", "crc32", "--run-id", "needs-net",
                 "--llm-config", str(self.config),
             ])
-            with self.assertRaisesRegex(ValueError, "allow-network"):
+            with self.assertRaisesRegex(ValueError, "requires --image"):
                 cli.dispatch(args)
             agent.solve.assert_not_called()
         self.assertFalse(runs.run_dir("needs-net").exists())
@@ -204,7 +208,7 @@ echo '{"type":"finish"}'
         args = SimpleNamespace(
             max_llm_calls=0, max_total_tokens=0, opencode_bin="opencode",
             timeout=1, allow_network=False, llm_config="local",
-            plan_first=True,
+            plan_first=True, image="cfubench/solver:test",
         )
         cfg = {"name": "local", "model": "locked/target", "api_key": "secret",
                "base_url": "https://upstream.invalid/v1", "api_mode": "chat"}
@@ -212,11 +216,14 @@ echo '{"type":"finish"}'
              mock.patch.object(cli.opencode, "solve", side_effect=ValueError("agent_error")) as solve, \
              mock.patch.object(cli.runs, "publish") as publish:
             with self.assertRaisesRegex(RuntimeError, "LLM budget exhausted: max_total_tokens"):
-                cli.run_with_proxy(root, "instruction", args, cfg)
+                cli.run_with_proxy(root, "instruction", args, cfg,
+                                   image="cfubench/solver:test")
         self.assertTrue(solve.call_args.kwargs["plan_first"])
+        self.assertEqual(solve.call_args.kwargs["network_mode"], "proxy_only")
+        self.assertIsNotNone(solve.call_args.kwargs["llm_socket"])
         publish.assert_called_once()
 
-    def test_proxy_injects_budget_reminders_at_half_quarter_and_tenth(self):
+    def test_proxy_injects_budget_reminders_at_quarter_milestones(self):
         cfg = llm_config.load_config(self.base, str(self.config))
         proxy = llm_proxy.LlmProxy(
             llm_cfg=cfg, budget=llm_proxy.BudgetPolicy(max_total_tokens=100),
@@ -244,18 +251,62 @@ echo '{"type":"finish"}'
             self.assertNotIn("host budget reminder",
                              FakeUpstream.requests[-1]["body"]["messages"][-1]["content"])
             self.assertEqual(post(), 200)
-            self.assertIn("50% threshold",
+            self.assertIn("50% consumed milestone",
                           FakeUpstream.requests[-1]["body"]["messages"][0]["content"])
             self.assertEqual(post(), 200)
-            self.assertIn("50% threshold",
+            self.assertIn("50% consumed milestone",
                           FakeUpstream.requests[-1]["body"]["messages"][0]["content"])
             self.assertEqual(post(), 200)
-            self.assertIn("25% threshold",
+            self.assertIn("75% consumed milestone",
                           FakeUpstream.requests[-1]["body"]["messages"][0]["content"])
             self.assertEqual(post(), 200)
-            self.assertIn("10% threshold",
+            self.assertIn("90% consumed milestone",
                           FakeUpstream.requests[-1]["body"]["messages"][0]["content"])
             self.assertEqual(post(), 429)
+
+    def test_budget_notice_tracks_time_calls_and_freezes_text_per_tier(self):
+        now = [0.0]
+        proxy = llm_proxy.LlmProxy(
+            llm_cfg={"model": "locked/target"},
+            budget=llm_proxy.BudgetPolicy(
+                max_llm_calls=4,
+                timeout_s=100.0,
+                start_monotonic=0.0,
+                deadline_monotonic=100.0,
+            ),
+            clock=lambda: now[0],
+        )
+        self.assertIsNone(proxy._budget_notice())
+        now[0] = 25.0
+        first = proxy._budget_notice()
+        self.assertIn("25% consumed milestone", first)
+        now[0] = 49.0
+        self.assertEqual(proxy._budget_notice(), first)
+        # Calls reaching 50% advances to the next tier even before time reaches 50%.
+        proxy._totals.calls = 2
+        half = proxy._budget_notice()
+        self.assertIn("50% consumed milestone", half)
+        now[0] = 50.0
+        self.assertEqual(proxy._budget_notice(), half)
+        now[0] = 75.0
+        later = proxy._budget_notice()
+        self.assertIn("75% consumed milestone", later)
+        now[0] = 120.0
+        self.assertIn("90% consumed milestone", proxy._budget_notice())
+        # A missed wall-clock deadline is enforced by opencode.solve, not as a token-budget error.
+        self.assertEqual(proxy._check_budget_precall(), "")
+        self.assertFalse(proxy.snapshot_usage().budget_exhausted)
+
+    def test_budget_instruction_states_static_limits(self):
+        text = llm_proxy.format_budget_instruction(
+            timeout_s=3600, max_llm_calls=500, max_total_tokens=20000000,
+            track_max_llm_calls=300, track_max_total_tokens=10000000,
+        )
+        self.assertIn("3600 s", text)
+        self.assertIn("LLM call budget: 500", text)
+        self.assertIn("Total token budget: 20000000", text)
+        self.assertIn("Track-wide LLM budget: calls=300, tokens=10000000", text)
+        self.assertEqual(llm_proxy.format_budget_instruction(timeout_s=None), "")
 
     def test_budget_notice_injection_handles_responses_and_anthropic_payloads(self):
         cfg = llm_config.load_config(self.base, str(self.config))

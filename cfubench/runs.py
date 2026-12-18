@@ -3,6 +3,7 @@
 import hashlib
 import json
 import os
+from pathlib import Path
 import re
 import stat
 from dataclasses import asdict
@@ -49,6 +50,58 @@ def run_dir(run_id):
     if path.resolve() != path:
         raise ValueError('refusing symlinked run directory')
     return path
+
+
+def network_metadata(root):
+    """Return network/taint metadata recorded in recipe.json and agent.json."""
+    root = Path(root)
+    recipe = {}
+    agent = {}
+    try:
+        recipe = json.loads((root / 'recipe.json').read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        pass
+    try:
+        agent = json.loads((root / 'agent.json').read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        pass
+    if not isinstance(recipe, dict):
+        recipe = {}
+    if not isinstance(agent, dict):
+        agent = {}
+    agent_recipe = recipe.get('agent') if isinstance(recipe.get('agent'), dict) else {}
+    network_mode = (
+        agent_recipe.get('network_mode')
+        if isinstance(agent_recipe.get('network_mode'), str)
+        else (recipe.get('network_mode') if isinstance(recipe.get('network_mode'), str) else None)
+    )
+    network_track = (
+        agent_recipe.get('network_track')
+        if isinstance(agent_recipe.get('network_track'), str)
+        else (recipe.get('network_track') if isinstance(recipe.get('network_track'), str) else None)
+    )
+    if network_mode is None and isinstance(agent.get('network_mode'), str):
+        network_mode = agent['network_mode']
+    web_tools = agent.get('web_tools_used')
+    if not isinstance(web_tools, list):
+        web_tools = []
+    reasons = agent.get('taint_reasons')
+    if not isinstance(reasons, list):
+        reasons = []
+    if network_mode == 'host' and 'open_network' not in reasons:
+        reasons.append('open_network')
+    if network_track == 'open' and 'open_network' not in reasons:
+        reasons.append('open_network')
+    if web_tools and 'web_tool_used' not in reasons:
+        reasons.append('web_tool_used')
+    tainted = bool(agent.get('tainted')) or bool(reasons)
+    return {
+        'network_mode': network_mode,
+        'network_track': network_track,
+        'web_tools_used': web_tools,
+        'taint_reasons': reasons,
+        'tainted': tainted,
+    }
 
 
 def task_record(task, originals, references, platform=None):

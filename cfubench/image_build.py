@@ -25,7 +25,7 @@ DEFAULT_TAG = 'cfubench/solver:local'
 def _copy_client(context):
     target = context / 'client'
     target.mkdir()
-    for name in ('bench', 'selftest', 'entrypoint'):
+    for name in ('bench', 'selftest', 'llm-relay', 'entrypoint'):
         source = CLIENT / name
         if not source.is_file():
             raise ValueError(f'missing client helper: {source}')

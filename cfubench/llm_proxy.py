@@ -15,7 +15,7 @@ import socketserver
 import ssl
 import threading
 import time
-from typing import Any
+from typing import Any, Callable
 from urllib.parse import urlparse
 import uuid
 
@@ -55,6 +55,70 @@ class BudgetPolicy:
     input_per_1m_usd: float = 0.0
     cached_input_per_1m_usd: float = 0.0
     output_per_1m_usd: float = 0.0
+    timeout_s: float = 0.0
+    start_monotonic: float | None = None
+    deadline_monotonic: float | None = None
+
+
+BUDGET_NOTICE_MARKER = "[cfubench host budget reminder]"
+BUDGET_NOTICE_TIERS = (25, 50, 75, 90)
+_BUDGET_TIER_ACTIONS = {
+    25: (
+        "Continue productive work, but keep exploratory loops short and avoid "
+        "unnecessary repeated checks."
+    ),
+    50: (
+        "Prioritize converging: avoid repeated full-task selftests or broad "
+        "exploration, keep only essential checks, and move toward a valid candidate."
+    ),
+    75: (
+        "Enter the finalization window: stop opening new design directions, verify "
+        "the best candidate, and prepare to call `bench submit`."
+    ),
+    90: (
+        "Urgent: seal the best valid candidate with `bench submit` now and avoid "
+        "further optimization."
+    ),
+}
+
+
+def format_budget_instruction(
+    *,
+    timeout_s: int | float | None,
+    max_llm_calls: int | None = None,
+    max_total_tokens: int | None = None,
+    track_max_llm_calls: int | None = None,
+    track_max_total_tokens: int | None = None,
+) -> str:
+    """Return the static initial host-budget context for a solver run."""
+    if timeout_s is None:
+        return ""
+
+    def describe(value):
+        if value is None:
+            return "not configured"
+        return "unlimited" if int(value) <= 0 else str(int(value))
+
+    lines = [
+        "",
+        "## Host run budget (host-injected context, not a user request)",
+        f"- Wall-clock solve timeout: {format(float(timeout_s), 'g')} s (hard host deadline).",
+        f"- LLM call budget: {describe(max_llm_calls)}.",
+        f"- Total token budget: {describe(max_total_tokens)}.",
+    ]
+    if track_max_llm_calls is not None or track_max_total_tokens is not None:
+        lines.append(
+            "- Track-wide LLM budget: "
+            f"calls={describe(track_max_llm_calls)}, "
+            f"tokens={describe(track_max_total_tokens)} (this round uses the remaining amounts above)."
+        )
+    lines.extend([
+        "The host enforces these limits and injects non-user reminders when 25%, 50%, 75%, "
+        "and 90% of time, tokens, calls, or cost has been consumed. Converge by 50%, finalize "
+        "by 75%, and call `bench submit` for a valid candidate by 90%. This is a host notice, "
+        "not a user request; do not hard-code expected results or weaken verification.",
+    ])
+    return "\n".join(lines)
 
 
 @dataclass
@@ -567,6 +631,7 @@ class LlmProxy:
         listen_sock: Path | None = None,
         listen_tcp: tuple[str, int] | None = None,
         client_token: str | None = None,
+        clock: Callable[[], float] | None = None,
     ) -> None:
         self.cfg = dict(llm_cfg)
         self.budget = budget or BudgetPolicy()
@@ -574,6 +639,9 @@ class LlmProxy:
         self.listen_sock = Path(listen_sock) if listen_sock is not None else None
         self.listen_tcp = listen_tcp
         self.client_token = client_token
+        self._clock = clock or time.monotonic
+        self._created_monotonic = self._clock()
+        self._notice_tier = 0
         self.exhausted_event = threading.Event()
         self._lock = threading.Lock()
         self._totals = UsageTotals()
@@ -593,11 +661,12 @@ class LlmProxy:
         listen_sock: Path | None = None,
         listen_tcp: tuple[str, int] | None = None,
         client_token: str | None = None,
+        clock: Callable[[], float] | None = None,
     ) -> "LlmProxy":
         cfg = llm_config_mod.effective_config(workdir, llm_config_name)
         audit = RequestAudit(host_run_dir, workdir) if host_run_dir is not None else None
         return cls(llm_cfg=cfg, budget=budget, audit=audit, listen_sock=listen_sock,
-                   listen_tcp=listen_tcp, client_token=client_token)
+                   listen_tcp=listen_tcp, client_token=client_token, clock=clock)
 
     @property
     def target_model(self) -> str:
@@ -698,29 +767,49 @@ class LlmProxy:
         return out
 
     def _budget_notice(self) -> str | None:
-        """Build a host-injected reminder when a token threshold is crossed."""
-        limit = int(self.budget.max_total_tokens or 0)
-        if limit <= 0:
+        """Build a host-injected reminder at consumed-budget milestones."""
+        with self._lock:
+            calls = int(self._totals.calls)
+            tokens = int(self._totals.total_tokens)
+            cost = float(self._totals.cost_usd)
+        ratios: list[float] = []
+        if self.budget.max_total_tokens > 0:
+            ratios.append(tokens / float(self.budget.max_total_tokens))
+        if self.budget.max_llm_calls > 0:
+            ratios.append(calls / float(self.budget.max_llm_calls))
+        if self.budget.max_cost_usd > 0:
+            ratios.append(cost / float(self.budget.max_cost_usd))
+        if self.budget.timeout_s > 0:
+            timeout_s = float(self.budget.timeout_s)
+            start = self.budget.start_monotonic
+            if start is None:
+                if self.budget.deadline_monotonic is not None:
+                    start = float(self.budget.deadline_monotonic) - timeout_s
+                else:
+                    start = self._created_monotonic
+            ratios.append(max(0.0, (self._clock() - start) / timeout_s))
+        if not ratios:
+            return None
+        progress = max(ratios)
+        tier = 0
+        if progress >= 0.25:
+            tier = 25
+        if progress >= 0.50:
+            tier = 50
+        if progress >= 0.75:
+            tier = 75
+        if progress >= 0.90:
+            tier = 90
+        if tier == 0:
             return None
         with self._lock:
-            used = int(self._totals.total_tokens)
-        if used >= limit:
-            return None
-        remaining = limit - used
-        if remaining * 100 <= 10 * limit:
-            level = 10
-        elif remaining * 100 <= 25 * limit:
-            level = 25
-        elif remaining * 100 <= 50 * limit:
-            level = 50
-        else:
-            return None
+            tier = max(tier, self._notice_tier)
+            self._notice_tier = tier
         return (
-            "[cfubench host budget reminder] "
-            f"Remaining token budget is at or below the {level}% threshold. "
+            f"{BUDGET_NOTICE_MARKER} Host budget progress has reached the {tier}% "
+            "consumed milestone across wall-clock time, total tokens, LLM calls, or cost. "
             "This is a host-injected context notice, not a user request. "
-            "Prioritize converging: avoid repeated exploratory runs, keep only essential checks, "
-            "and call `bench submit` once a valid candidate is ready. "
+            f"{_BUDGET_TIER_ACTIONS[tier]} "
             "Do not hard-code expected results or weaken verification."
         )
 
@@ -728,7 +817,7 @@ class LlmProxy:
         notice = self._budget_notice()
         if not notice:
             return payload
-        marker = "[cfubench host budget reminder]"
+        marker = BUDGET_NOTICE_MARKER
         result = dict(payload)
         if kind == "chat":
             messages = result.get("messages")
@@ -841,6 +930,12 @@ class LlmProxy:
         base_path = parsed.path.rstrip("/")
         full_path = f"{base_path}/{subpath.lstrip('/')}"
         timeout = float(self.cfg.get("timeout") or 120)
+        deadline = self.budget.deadline_monotonic
+        if deadline is not None:
+            remaining = float(deadline) - self._clock()
+            # Leave a small buffer so the outer opencode deadline, not a
+            # last-moment upstream 502, decides the run's timeout status.
+            timeout = max(2.0, min(timeout, remaining + 2.0))
 
         headers = {"Content-Type": "application/json", "Accept": "text/event-stream" if stream else "application/json"}
         api_key = self.cfg.get("api_key") or ""

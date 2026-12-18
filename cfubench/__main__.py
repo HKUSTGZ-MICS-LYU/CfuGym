@@ -7,7 +7,10 @@ import json
 import os
 from pathlib import Path
 import secrets
+import shutil
 import sys
+import tempfile
+import time
 from uuid import uuid4
 
 from . import broker, embench, llm_config, llm_proxy, opencode, platform_snapshot, runs
@@ -203,35 +206,68 @@ def run_with_proxy(root: Path, instruction: str, args, cfg: dict, control=None,
                    platform_repo=None, image=None) -> None:
     """Run OpenCode against a loopback proxy that owns the upstream API key."""
     token = secrets.token_urlsafe(24)
-    budget = llm_proxy.BudgetPolicy(max_llm_calls=args.max_llm_calls,
-                                    max_total_tokens=args.max_total_tokens)
-    proxy = llm_proxy.LlmProxy(llm_cfg=cfg, budget=budget, listen_tcp=('127.0.0.1', 0),
-                               client_token=token)
-    with proxy:
-        _host, port = proxy.bound_address
-        config_path = root / 'opencode-proxy.json'
-        _write_private_json(config_path, llm_config.opencode_config(
-            port=port, model=cfg['model'], token=token))
-        try:
-            opencode.solve(root, instruction, binary=args.opencode_bin,
-                           model='cfubench/target', timeout=args.timeout,
-                           config=config_path, network=args.allow_network,
-                           control_socket=control.socket_path if control else None,
-                           client_path=control.client_path if control else None,
-                           platform_repo=platform_repo, image=image,
-                           plan_first=bool(getattr(args, 'plan_first', False)))
-        except Exception as exc:
-            usage = proxy.snapshot_usage()
-            if usage.budget_exhausted:
-                raise RuntimeError(f'LLM budget exhausted: {usage.exhausted_reason}') from exc
-            raise
-        finally:
-            runs.publish(root / 'llm_usage.json', {
-                'config': llm_config.describe(cfg, args.llm_config),
-                'usage': asdict(proxy.snapshot_usage()),
-                'budget': {'max_llm_calls': args.max_llm_calls,
-                           'max_total_tokens': args.max_total_tokens},
-            })
+    closed_network = not bool(args.allow_network)
+    if closed_network and not image:
+        raise ValueError(
+            '--llm-config in closed-network mode requires --image '
+            '(Docker --network none); pass --allow-network for open-track'
+        )
+    timeout_s = float(getattr(args, "timeout", 0) or 0)
+    start_mono = time.monotonic()
+    deadline = start_mono + timeout_s if timeout_s > 0 else None
+    budget = llm_proxy.BudgetPolicy(
+        max_llm_calls=args.max_llm_calls,
+        max_total_tokens=args.max_total_tokens,
+        timeout_s=timeout_s,
+        start_monotonic=start_mono if timeout_s > 0 else None,
+        deadline_monotonic=deadline,
+    )
+    temp_dir = None
+    llm_socket = None
+    if closed_network:
+        temp_dir = Path(tempfile.mkdtemp(prefix="cfu-llm-", dir="/tmp"))
+        llm_socket = temp_dir / "p.sock"
+        proxy = llm_proxy.LlmProxy(
+            llm_cfg=cfg, budget=budget, listen_sock=llm_socket, client_token=token
+        )
+    else:
+        proxy = llm_proxy.LlmProxy(
+            llm_cfg=cfg, budget=budget, listen_tcp=('127.0.0.1', 0),
+            client_token=token
+        )
+    try:
+        with proxy:
+            port = llm_config.LLM_RELAY_PORT if closed_network else proxy.bound_address[1]
+            config_path = root / 'opencode-proxy.json'
+            _write_private_json(config_path, llm_config.opencode_config(
+                port=port, model=cfg['model'], token=token))
+            try:
+                opencode.solve(root, instruction, binary=args.opencode_bin,
+                               model='cfubench/target', timeout=args.timeout,
+                               config=config_path, network=args.allow_network,
+                               control_socket=control.socket_path if control else None,
+                               client_path=control.client_path if control else None,
+                               platform_repo=platform_repo, image=image,
+                               plan_first=bool(getattr(args, 'plan_first', False)),
+                               deadline=deadline,
+                               llm_socket=llm_socket,
+                               network_mode='host' if args.allow_network else 'proxy_only')
+            except Exception as exc:
+                usage = proxy.snapshot_usage()
+                if usage.budget_exhausted:
+                    raise RuntimeError(f'LLM budget exhausted: {usage.exhausted_reason}') from exc
+                raise
+            finally:
+                runs.publish(root / 'llm_usage.json', {
+                    'config': llm_config.describe(cfg, args.llm_config),
+                    'usage': asdict(proxy.snapshot_usage()),
+                    'budget': {'max_llm_calls': args.max_llm_calls,
+                               'max_total_tokens': args.max_total_tokens},
+                    'network_mode': 'host' if args.allow_network else 'proxy_only',
+                })
+    finally:
+        if temp_dir is not None:
+            shutil.rmtree(temp_dir, ignore_errors=True)
 
 
 def run_managed(root: Path, instruction: str, args, cfg=None, platform_repo=None, image=None) -> None:
@@ -245,7 +281,8 @@ def run_managed(root: Path, instruction: str, args, cfg=None, platform_repo=None
                            timeout=args.timeout, config=args.config, network=args.allow_network,
                            control_socket=control.socket_path, client_path=control.client_path,
                            platform_repo=platform_repo, image=image,
-                           plan_first=bool(getattr(args, 'plan_first', False)))
+                           plan_first=bool(getattr(args, 'plan_first', False)),
+                           network_mode='host' if args.allow_network else 'none')
 
 
 def _grade_environment_values(args):
@@ -333,13 +370,19 @@ def dispatch(args):
             if args.llm_config:
                 if args.config or args.model:
                     raise ValueError('--llm-config cannot be combined with --config or --model')
-                if not args.allow_network:
-                    raise ValueError('--llm-config uses a localhost proxy; pass --allow-network to let the sandbox reach it')
+                if not args.allow_network and not getattr(args, 'image', None):
+                    raise ValueError(
+                        '--llm-config in closed-network mode requires --image '
+                        '(Docker --network none); pass --allow-network for open-track'
+                    )
                 cfg = llm_config.load_config(Path(__file__).resolve().parents[1], args.llm_config)
                 if not cfg.get('model'):
                     raise ValueError('LLM config has no model')
                 recipe = {'name': args.agent, 'model': cfg['model'], 'timeout': args.timeout,
-                          'network': args.allow_network, 'custom_config': False,
+                          'network': args.allow_network,
+                          'network_mode': 'host' if args.allow_network else 'proxy_only',
+                          'network_track': 'open' if args.allow_network else 'closed',
+                          'custom_config': False,
                           'plan_first': bool(getattr(args, 'plan_first', False)),
                           'llm_config': llm_config.describe(cfg, args.llm_config),
                           'budget': {'max_llm_calls': args.max_llm_calls,
@@ -350,8 +393,16 @@ def dispatch(args):
                 if not args.model or '/' not in args.model or args.model.startswith('-'):
                     raise ValueError('expected provider/model, or use --llm-config')
                 recipe = {'name': args.agent, 'model': args.model, 'timeout': args.timeout,
-                          'network': args.allow_network, 'custom_config': bool(args.config),
+                          'network': args.allow_network,
+                          'network_mode': 'host' if args.allow_network else 'none',
+                          'network_track': 'open' if args.allow_network else 'closed',
+                          'custom_config': bool(args.config),
                           'plan_first': bool(getattr(args, 'plan_first', False))}
+            extra += llm_proxy.format_budget_instruction(
+                timeout_s=args.timeout,
+                max_llm_calls=args.max_llm_calls if args.llm_config else None,
+                max_total_tokens=args.max_total_tokens if args.llm_config else None,
+            )
         platform_obj = None
         platform_info = None
         image_id = None
@@ -376,6 +427,11 @@ def dispatch(args):
             f'Run `selftest --task {task.name} --hw-lang {task.hw_lang} '
             f'--frequency-mhz {task.target_frequency_mhz:g}` in the sandbox for a public '
             'compile/simulation check (it uses a public verifier stub and is not official grading). '
+            'Use `--mode sw` for fast compile/link checks, `--mode unit --test '
+            '/scratch/dev_tests/<name>.c [--link-workload]` for fast scalar-vs-CFU unit simulation, '
+            '`--mode hw [--with-yosys]` for hardware/Yosys cell estimates, and `--mode full` '
+            '(default) for the public Embench smoke test. Put self-tests under '
+            '/scratch/dev_tests; /scratch is never part of the submission or official grading. '
             if image else None
         )
         root, instruction = runs.prepare(task, run_id, extra=extra, recipe=recipe,

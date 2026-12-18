@@ -16,4 +16,31 @@ for pair in "sbt:$home/.sbt" "coursier:$home/.cache/coursier" "ivy2:$home/.ivy2"
     : > "$dst/.seeded"
   fi
 done
+if [ -S /run/cfubench/llm.sock ]; then
+  relay_port="${CFUBENCH_LLM_RELAY_PORT:-18080}"
+  python3 /opt/cfubench/llm-relay --listen "127.0.0.1:${relay_port}" \
+    --socket /run/cfubench/llm.sock &
+  relay_pid=$!
+  python3 - "$relay_port" "$relay_pid" <<'PY' || exit 1
+import os
+import socket
+import sys
+import time
+
+port = int(sys.argv[1])
+pid = int(sys.argv[2])
+deadline = time.monotonic() + 10.0
+while time.monotonic() < deadline:
+    try:
+        os.kill(pid, 0)
+    except OSError:
+        sys.exit(1)
+    try:
+        with socket.create_connection(("127.0.0.1", port), timeout=0.2):
+            sys.exit(0)
+    except OSError:
+        time.sleep(0.05)
+sys.exit(1)
+PY
+fi
 exec "$@"

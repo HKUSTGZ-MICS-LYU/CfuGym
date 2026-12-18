@@ -14,6 +14,9 @@ from urllib.parse import urlsplit
 from agents.cfu_design_agent.runtime import llm_config as legacy
 
 
+LLM_RELAY_PORT = 18080
+
+
 def load_config(workdir: Path, selector: str) -> dict:
     """Load a named config from agents/llm_configs or an explicit JSON file."""
     text = str(selector or "").strip()
@@ -68,6 +71,10 @@ def opencode_config(*, port: int, model: str, token: str) -> dict:
     """Solver-visible provider config; contains no upstream credential."""
     return {
         "enabled_providers": ["cfubench"],
+        "permission": {
+            "webfetch": "deny",
+            "websearch": "deny",
+        },
         "provider": {
             "cfubench": {
                 "npm": "@ai-sdk/openai-compatible",

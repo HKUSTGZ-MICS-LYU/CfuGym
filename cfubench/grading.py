@@ -168,6 +168,7 @@ def grade(root, *, execute=False, allow_platform_drift=False):
     report = {'evaluation_id': evaluation, 'candidate_digest': receipt['candidate_digest'],
               'task_digest': receipt['task_digest'], 'cost_backend': task.cost_backend,
               'hw_lang': task.hw_lang, 'task': task.name, 'trust': 'local-development'}
+    report.update(runs.network_metadata(root))
     if task_record.get('platform'):
         report['platform'] = task_record['platform']
     try:

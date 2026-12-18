@@ -68,6 +68,31 @@ def _inspect_events(path, start, end):
     return session_id, error_seen, oversized
 
 
+def _web_tools_used(path):
+    """Return sorted names of web/search tools used in an event log."""
+    names = set()
+    try:
+        with Path(path).open("rb") as log:
+            for line in log:
+                if len(line) > 4 * 1024 * 1024:
+                    continue
+                try:
+                    event = json.loads(line)
+                except (ValueError, UnicodeError):
+                    continue
+                if not isinstance(event, dict) or event.get("type") != "tool_use":
+                    continue
+                part = event.get("part")
+                if not isinstance(part, dict):
+                    continue
+                tool = part.get("tool")
+                if isinstance(tool, str) and tool in ("webfetch", "websearch"):
+                    names.add(tool)
+    except OSError:
+        return []
+    return sorted(names)
+
+
 def _docker_env():
     """Keep client settings needed by Docker while never passing secrets to the container."""
     env = {key: os.environ[key] for key in DOCKER_ENV_KEYS if key in os.environ}
@@ -174,7 +199,7 @@ def docker_image_digest(image, *, platform_digest=None):
 
 
 def docker_sandbox(root, binary, *, image, container_name, network=False, config=None,
-                   control_socket=None, read_only_work=False):
+                   control_socket=None, read_only_work=False, llm_socket=None):
     """Build a Docker run command for the immutable solver image (Zone A)."""
     docker = shutil.which('docker')
     if not docker:
@@ -220,14 +245,23 @@ def docker_sandbox(root, binary, *, image, container_name, network=False, config
         argv += ['--mount',
                  f'type=bind,source={source.resolve()},target=/run/cfubench/control.sock',
                  '--env', 'CFUBENCH_CONTROL_SOCK=/run/cfubench/control.sock']
+    if llm_socket is not None:
+        source = Path(llm_socket)
+        if not source.is_socket():
+            raise ValueError('LLM proxy socket does not exist')
+        argv += ['--mount',
+                 f'type=bind,source={source.resolve()},target=/run/cfubench/llm.sock']
     return argv + [image, '/opt/opencode']
 
 
 def solve(root, instruction, *, binary, model, timeout, network, config,
           control_socket=None, client_path=None, platform_repo=None, image=None,
-          plan_first=False):
+          plan_first=False, deadline=None, llm_socket=None, network_mode=None):
     container_name = None
     docker_cli = bool(image)
+    if llm_socket is not None and not docker_cli:
+        raise ValueError('closed-network LLM proxy requires a Docker --image sandbox')
+    resolved_network_mode = network_mode or ('host' if network else 'none')
     def make_base_argv(*, plan_phase=False):
         nonlocal container_name
         control = None if plan_phase else control_socket
@@ -240,6 +274,7 @@ def solve(root, instruction, *, binary, model, timeout, network, config,
                 root, binary, image=image, container_name=container_name,
                 network=network, config=config, control_socket=control,
                 read_only_work=plan_phase,
+                llm_socket=llm_socket,
             )
         else:
             home = None
@@ -255,7 +290,8 @@ def solve(root, instruction, *, binary, model, timeout, network, config,
                           '--model', model]
 
     start = time.monotonic()
-    deadline = start + timeout if timeout is not None else None
+    if deadline is None:
+        deadline = start + timeout if timeout is not None else None
     status = 'agent_error'
     code = None
     plan_meta = {}
@@ -346,11 +382,18 @@ def solve(root, instruction, *, binary, model, timeout, network, config,
                                 status = 'agent_error'
             else:
                 argv = make_base_argv() + [instruction]
-                proc = subprocess.run(argv, stdin=subprocess.DEVNULL, stdout=output, stderr=err,
-                                      timeout=timeout, env=env)
-                code = proc.returncode
-                if code == 0:
-                    status = 'completed'
+                remaining = None if deadline is None else deadline - time.monotonic()
+                if remaining is not None and remaining <= 0:
+                    status = 'timeout'
+                else:
+                    proc = subprocess.run(
+                        argv, stdin=subprocess.DEVNULL, stdout=output, stderr=err,
+                        timeout=remaining if remaining is not None else timeout,
+                        env=env,
+                    )
+                    code = proc.returncode
+                    if code == 0:
+                        status = 'completed'
         except subprocess.TimeoutExpired:
             status = 'timeout'
         finally:
@@ -363,7 +406,18 @@ def solve(root, instruction, *, binary, model, timeout, network, config,
             status = 'oversized_event'
         elif error_seen:
             status = 'agent_error'
-    record = {'status': status, 'exit_code': code, 'elapsed_ms': round(1000 * (time.monotonic() - start))}
+    web_tools = _web_tools_used(root / 'events.jsonl')
+    taint_reasons = []
+    if resolved_network_mode == 'host':
+        taint_reasons.append('open_network')
+    if web_tools:
+        taint_reasons.append('web_tool_used')
+    record = {'status': status, 'exit_code': code,
+              'elapsed_ms': round(1000 * (time.monotonic() - start)),
+              'network_mode': resolved_network_mode,
+              'web_tools_used': web_tools,
+              'taint_reasons': taint_reasons,
+              'tainted': bool(taint_reasons)}
     if plan_first:
         record['plan_first'] = True
         record['plan_status'] = plan_meta.get('status')

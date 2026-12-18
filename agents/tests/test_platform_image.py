@@ -164,7 +164,7 @@ class PlatformImageTest(unittest.TestCase):
              mock.patch.object(image_build.subprocess, "check_output", side_effect=fake_output):
             result = image_build.build_image("cfubench/solver:test", snapshot=snapshot)
         self.assertEqual(seen["platform"], "// SoC\n")
-        self.assertEqual(seen["client"], ["bench", "entrypoint", "selftest"])
+        self.assertEqual(seen["client"], ["bench", "entrypoint", "llm-relay", "selftest"])
         self.assertTrue(seen["dockerfile"])
         self.assertIn("--iidfile", seen["argv"])
         self.assertIn("PLATFORM_MANIFEST_DIGEST=sha256:fixture", seen["argv"])

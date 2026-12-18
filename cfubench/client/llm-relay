@@ -1,0 +1,108 @@
+#!/usr/bin/env python3
+"""Relay loopback TCP HTTP requests to the host LLM proxy over a Unix socket.
+
+The closed-track solver container runs with Docker ``--network none`` and has
+no route to the internet.  The host LLM proxy is bind-mounted at
+``/run/cfubench/llm.sock``; this helper provides a loopback HTTP endpoint for
+OpenCode while keeping all other network access unavailable.
+"""
+
+from __future__ import annotations
+
+import argparse
+import os
+import socket
+import sys
+import threading
+
+
+def _pump(source: socket.socket, target: socket.socket) -> None:
+    try:
+        while True:
+            data = source.recv(65536)
+            if not data:
+                break
+            target.sendall(data)
+    except OSError:
+        pass
+    finally:
+        try:
+            target.shutdown(socket.SHUT_WR)
+        except OSError:
+            pass
+
+
+def _serve_connection(client: socket.socket, socket_path: str) -> None:
+    try:
+        client.settimeout(300)
+        first = client.recv(65536)
+    except OSError:
+        first = b""
+    if not first:
+        try:
+            client.close()
+        except OSError:
+            pass
+        return
+    upstream = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    try:
+        upstream.settimeout(300)
+        upstream.connect(socket_path)
+        upstream.sendall(first)
+    except OSError:
+        client.close()
+        upstream.close()
+        return
+    forward = threading.Thread(target=_pump, args=(client, upstream), daemon=True)
+    forward.start()
+    _pump(upstream, client)
+    forward.join(timeout=5)
+    for stream in (client, upstream):
+        try:
+            stream.close()
+        except OSError:
+            pass
+
+
+def main(argv=None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--listen", default="127.0.0.1:18080")
+    parser.add_argument("--socket", default="/run/cfubench/llm.sock")
+    args = parser.parse_args(argv)
+    host, _, raw_port = args.listen.rpartition(":")
+    if not host or not raw_port.isdigit():
+        parser.error("--listen must be HOST:PORT")
+    if not os.path.exists(args.socket):
+        print(f"llm-relay: missing Unix socket: {args.socket}", file=sys.stderr)
+        return 2
+    server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    semaphore = threading.Semaphore(32)
+
+    def handle(client):
+        try:
+            _serve_connection(client, args.socket)
+        finally:
+            semaphore.release()
+
+    try:
+        server.bind((host, int(raw_port)))
+        server.listen(128)
+        print(f"llm-relay: listening on {host}:{raw_port} -> {args.socket}",
+              file=sys.stderr, flush=True)
+        while True:
+            client, _address = server.accept()
+            semaphore.acquire()
+            try:
+                threading.Thread(target=handle, args=(client,), daemon=True).start()
+            except OSError:
+                semaphore.release()
+                client.close()
+    except KeyboardInterrupt:
+        return 0
+    finally:
+        server.close()
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

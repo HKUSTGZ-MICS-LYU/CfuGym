@@ -640,6 +640,7 @@ def grade(root, *, image, grade_timeout=3600, allow_platform_drift=False, track=
     evaluation = "bench_" + uuid4().hex
     base = _base_report(task, receipt, task_record, evaluation, actual_image,
                         allow_platform_drift, track)
+    base.update(runs.network_metadata(root))
     try:
         state, pending = grading._check_state(task, evaluation, sources)
     except grading.InvalidSubmission as exc:
