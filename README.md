@@ -28,6 +28,32 @@ The live leaderboard compares reviewed, single-submit results:
 
 Closed-track runs use `--network none`; the model API is reached through a host-side proxy over a Unix socket, and Web Search/WebFetch are disabled. `--allow-network` is for explicit open-track experiments only.
 
+## LLM configuration
+
+`--llm-config` accepts a name under `agents/llm_configs/` or a JSON path. The API key is read from the environment variable named by `api_key_env` on the host and is never copied into the sandbox. Example `agents/llm_configs/deepseek-flash.json`:
+
+```json
+{
+  "name": "DeepSeek V4.1 Flash-1217 (DeepSeek)",
+  "model": "deepseek-flash",
+  "base_url": "https://api.deepseek.com/v1",
+  "api_key_env": "DEEPSEEK_API_KEY",
+  "api_mode": "auto",
+  "thinking": true,
+  "reasoning_effort": "high",
+  "context_window_tokens": 1048576,
+  "output_reserve_tokens": 32768
+}
+```
+
+```bash
+export DEEPSEEK_API_KEY=sk-...
+python3 -m cfubench benchmark --preset mini \
+  --llm-config deepseek-flash --opencode-bin opencode --jobs 2
+```
+
+The variable name is determined by the config's `api_key_env` field (for example `DEEPSEEK_API_KEY`); do not commit real keys. An inline `api_key` field is also supported, but the environment-variable form is preferred.
+
 ## Quick start
 
 Requirements: Python 3.10+ with PyYAML, Docker, an `opencode` binary, and the Embench/SW submodules. If Docker reports a permission error, prefix commands with `sg docker -c '...'`.
