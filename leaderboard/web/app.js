@@ -156,6 +156,22 @@ for (const k of filterKeys) {
   choices.forEach(v => select.add(new Option(filterLabels[k](v), String(v))));
   select.onchange = render;
 }
+const defaults = board.defaults;
+const duration = seconds => seconds % 60 ? `${seconds} s` : `${seconds / 60} min`;
+const limit = n => n === 0 ? 'Unlimited' : n.toLocaleString('en-US');
+$('#solve-time').textContent = duration(defaults.timeout);
+$('#grade-time').textContent = duration(defaults.grade_timeout);
+$('#plan-time').textContent = duration(defaults.plan_timeout);
+$('#check-limit').textContent = defaults.max_checks;
+$('#call-budget').textContent = limit(defaults.max_llm_calls);
+$('#token-budget').textContent = limit(defaults.max_total_tokens);
+$('#run-defaults').textContent = [
+  `${label(defaults.preset)} (${defaults.task_count} tasks)`,
+  `Runs per task: ${defaults.repeats}`, `Parallel jobs: ${defaults.jobs}`,
+  defaults.agent === 'opencode' ? 'OpenCode' : defaults.agent,
+  languages[defaults.hw_lang], `Plan: ${filterLabels.plan_first(defaults.plan_first)}`,
+  defaults.allow_network ? 'Open network' : 'Closed network', defaults.image
+].join(' · ');
 $('#weights').textContent = Object.entries(board.suites.mini.weights).map(([t, w]) => `${t} (${w})`).join(', ');
 $('#board').onclick = event => {
   const action = event.target.closest('button, tr[data-id]');

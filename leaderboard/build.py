@@ -6,7 +6,11 @@ from pathlib import Path
 import shutil
 from statistics import geometric_mean, median
 
+from cfubench.__main__ import parser
+from cfubench.benchmark import select_tasks
+from cfubench.broker import MAX_CHECKS
 from cfubench.embench import PRESETS, LANGUAGES
+from cfubench.opencode import PLAN_TIMEOUT_SECONDS
 
 ROOT = Path(__file__).parent
 LIMIT = 100_000
@@ -81,12 +85,22 @@ def unique_keys(pairs):
     return obj
 
 
+def benchmark_defaults():
+    """Expose only public benchmark defaults, never a run's arguments or credentials."""
+    args = parser().parse_args(['benchmark'])
+    preset, tasks, _ = select_tasks(args)
+    fields = ('agent', 'hw_lang', 'plan_first', 'image', 'allow_network', 'repeats', 'jobs',
+              'timeout', 'grade_timeout', 'max_llm_calls', 'max_total_tokens')
+    return dict(preset=preset, task_count=len(tasks), max_checks=MAX_CHECKS,
+                plan_timeout=PLAN_TIMEOUT_SECONDS, **{key: getattr(args, key) for key in fields})
+
+
 def build():
     source = ROOT / 'results.json'
     data = json.loads(source.read_text(), object_pairs_hook=unique_keys) if source.exists() else {}
     if not isinstance(data, dict) or data.keys() - PRESETS.keys():
         raise ValueError('expected full and/or mini suites')
-    output = dict(suites={})
+    output = dict(suites={}, defaults=benchmark_defaults())
     for name, preset in PRESETS.items():
         entries = [summarize(e, preset) for e in data.get(name, [])]
         configs = {(e['model'], e['agent'], e['language'], e['reasoning_effort'], e['plan_first']) for e in entries}

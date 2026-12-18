@@ -111,6 +111,19 @@ footer.wrap { padding:24px 0 36px; }
 h2 { color:var(--ink); font-size:21px; letter-spacing:-.5px; margin:30px 0 8px; }
 h2:first-child { margin-top:0; }
 #method p { line-height:1.8; max-width:90ch; margin-top:12px; }
+.budgets { display:grid; grid-template-columns:repeat(4, 1fr); gap:12px; margin:20px 0; }
+.budgets div { background:var(--tint); border-radius:10px; padding:16px; }
+.budgets dt { color:var(--muted); font-size:13px; }
+.budgets dd { margin:4px 0 0; color:var(--accent); font-weight:650; font-size:clamp(16px,2vw,23px); }
+#run-defaults { color:var(--muted); font-weight:550; overflow-wrap:anywhere; }
+.rules { padding-left:20px; max-width:92ch; line-height:1.75; }
+.rules li { margin-top:10px; padding-left:5px; }
+.rules li::marker { color:var(--accent); font-weight:650; }
+@media(max-width:740px) {
+  .budgets { grid-template-columns:repeat(2, 1fr); gap:8px; }
+  .budgets div { padding:10px; }
+  .budgets dt { font-size:11px; }
+}
 .formula { color:var(--accent); padding:18px; background:var(--tint); border-radius:9px; font-weight:550; width:fit-content; }
 body:has(dialog[open]) { overflow:hidden; }
 dialog { color:var(--text); padding:0; width:min(780px,95%); max-height:86dvh; box-shadow:0 24px 80px #10194530; }

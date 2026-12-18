@@ -45,9 +45,24 @@
       <div id="results"></div>
     </section>
     <section id="method" class="card" hidden>
-      <h2>One submission per task</h2>
-      <p>Each configuration gets one sealed answer per Embench task. The label after the model is its configured reasoning effort. HDL identifies the hardware language. Plan indicates whether a separate planning phase preceded implementation. A dash means the setting was not recorded.</p>
-      <p>No repair rounds or best-of-N selection. A pass requires the grader’s integrity and correctness checks, actual CFU execution, at least 1.05× speedup and at most 100,000 Yosys generic cells for the standalone CFU.</p>
+      <h2>Benchmark defaults</h2>
+      <p>These are the starting settings for <code>python3 -m cfubench benchmark</code>. Budgets apply to each task attempt, not the whole suite. The solver and grader have separate clocks.</p>
+      <dl class="budgets">
+        <div><dt>Solve time</dt><dd id="solve-time"></dd></div>
+        <div><dt>Grading time</dt><dd id="grade-time"></dd></div>
+        <div><dt>Proxy calls</dt><dd id="call-budget"></dd></div>
+        <div><dt>Total proxy tokens</dt><dd id="token-budget"></dd></div>
+      </dl>
+      <p id="run-defaults"></p>
+      <p>Call and token limits apply only with the host LLM proxy (<code>--llm-config</code>). Its default reasoning effort is <strong>high</strong>. The label after each model shows the configured effort. A dash means a setting was not recorded.</p>
+      <p>Enabling <code>--plan-first</code> gives the agent up to <strong id="plan-time"></strong> to plan. This time comes out of the solve budget, not in addition to it.</p>
+      <h2>Single-submit rules</h2>
+      <ol class="rules">
+        <li><strong>Design both sides.</strong> Change the RV32IMC CFU and the C workload. Use a <code>custom0</code> instruction and call the CFU from the workload. Preserve behavior for all legal inputs. No hard-coded answers or changes to the platform, timing or verifier.</li>
+        <li><strong>Work locally.</strong> Use only the supplied workspace, platform sources and toolchain. No web access. Run <code>bench check</code> up to <span id="check-limit"></span> times for static checks. Public <code>selftest</code> uses a verifier stub. Neither awards a score.</li>
+        <li><strong>Seal one answer.</strong> Run <code>bench submit</code> before the deadline. A normal exit also seals the current files if no answer was submitted. No repair rounds or best-of-N selection.</li>
+        <li><strong>Pass official grading.</strong> The sealed design must pass integrity and correctness checks, execute the CFU, achieve at least <strong>1.05×</strong> cold single-call speedup over the scalar reference and use at most <strong>100,000</strong> standalone Yosys generic cells.</li>
+      </ol>
       <h2>CFU Score</h2>
       <div class="formula">100 × (1 − 1 / speedup) / (1 + cells / 100,000)</div>
       <p>Speedup is reference cycles divided by CFU cycles. A 2× speedup saves half the cycles. With 10,000 cells this earns 45.45 points. Failed, invalid, timed-out or missing submissions earn zero. Infrastructure errors require a replay before ranking.</p>
