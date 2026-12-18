@@ -64,6 +64,65 @@
           }
         }
       }
+    },
+    {
+      "model": "GLM-5.3-Flash",
+      "provider": "HKUST(GZ)",
+      "agent": "opencode",
+      "language": "spinal",
+      "reasoning_effort": "high",
+      "plan_first": false,
+      "results": {
+        "nettle-sha256": {
+          "status": "failed",
+          "usage": {
+            "input_tokens": 10814140,
+            "cached_input_tokens": 10309248,
+            "output_tokens": 98139
+          }
+        },
+        "tarfind": {
+          "status": "passed",
+          "reference_cycles": 5676,
+          "cfu_cycles": 3929,
+          "num_cells": 4564,
+          "usage": {
+            "input_tokens": 10395437,
+            "cached_input_tokens": 9923328,
+            "output_tokens": 127031
+          }
+        },
+        "wikisort": {
+          "status": "passed",
+          "reference_cycles": 2011625,
+          "cfu_cycles": 1327937,
+          "num_cells": 5994,
+          "usage": {
+            "input_tokens": 15240571,
+            "cached_input_tokens": 14676480,
+            "output_tokens": 88138
+          }
+        },
+        "xgboost": {
+          "status": "passed",
+          "reference_cycles": 11243354,
+          "cfu_cycles": 1057487,
+          "num_cells": 10302,
+          "usage": {
+            "input_tokens": 14202920,
+            "cached_input_tokens": 13525632,
+            "output_tokens": 162664
+          }
+        },
+        "picojpeg": {
+          "status": "no_submission",
+          "usage": {
+            "input_tokens": 19888611,
+            "cached_input_tokens": 19097856,
+            "output_tokens": 142994
+          }
+        }
+      }
     }
   ]
 }
