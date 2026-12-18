@@ -48,18 +48,20 @@ def parser():
             cmd.add_argument('--config', type=Path, help='dedicated solver-visible OpenCode JSON config')
             cmd.add_argument('--llm-config', default=None,
                              help='host-only original-style LLM config: name under agents/llm_configs or JSON path')
-            cmd.add_argument('--max-llm-calls', type=int, default=0, help='host proxy call limit (0 = unlimited)')
-            cmd.add_argument('--max-total-tokens', type=int, default=0,
-                             help='host proxy total-token limit (0 = unlimited)')
+            cmd.add_argument('--max-llm-calls', type=int, default=embench.DEFAULT_MAX_LLM_CALLS,
+                             help='host proxy call limit (0 = unlimited; default: 500)')
+            cmd.add_argument('--max-total-tokens', type=int, default=embench.DEFAULT_MAX_TOTAL_TOKENS,
+                             help='host proxy total-token limit (0 = unlimited; default: 20000000)')
             cmd.add_argument('--allow-network', action='store_true', help='share host network (open track only)')
-            cmd.add_argument('--timeout', type=int, default=1800, help='solve budget in seconds')
+            cmd.add_argument('--timeout', type=int, default=embench.DEFAULT_SOLVE_TIMEOUT,
+                             help='solve budget in seconds (default: 3600)')
             cmd.add_argument(
                 '--image', required=(action == 'run-and-grade'),
                 help=('immutable solver image for solving and Zone B grading'
                       if action == 'run-and-grade'
                       else 'run OpenCode inside this immutable P2 solver image (default: bwrap)'))
         if action == 'run-and-grade':
-            cmd.add_argument('--grade-timeout', type=int, default=3600,
+            cmd.add_argument('--grade-timeout', type=int, default=embench.DEFAULT_GRADE_TIMEOUT,
                              help='total wall-clock limit for the Zone B grading container')
             cmd.add_argument('--isolated-sim', action=argparse.BooleanOptionalAction, default=None,
                              help='release the sbt lock before simulation (pilot default: enabled)')
@@ -102,16 +104,17 @@ def parser():
     bench.add_argument('--config', type=Path, help='dedicated solver-visible OpenCode JSON config')
     bench.add_argument('--llm-config', default=None,
                        help='host-only original-style LLM config: name under agents/llm_configs or JSON path')
-    bench.add_argument('--max-llm-calls', type=int, default=0,
-                       help='per-job host proxy call limit (0 = unlimited)')
-    bench.add_argument('--max-total-tokens', type=int, default=0,
-                       help='per-job host proxy total-token limit (0 = unlimited)')
+    bench.add_argument('--max-llm-calls', type=int, default=embench.DEFAULT_MAX_LLM_CALLS,
+                       help='per-job host proxy call limit (0 = unlimited; default: 500)')
+    bench.add_argument('--max-total-tokens', type=int, default=embench.DEFAULT_MAX_TOTAL_TOKENS,
+                       help='per-job host proxy total-token limit (0 = unlimited; default: 20000000)')
     bench.add_argument('--allow-network', action='store_true', help='share host network (open track only)')
-    bench.add_argument('--timeout', type=int, default=1800, help='per-job solver budget in seconds')
+    bench.add_argument('--timeout', type=int, default=embench.DEFAULT_SOLVE_TIMEOUT,
+                       help='per-job solver budget in seconds (default: 3600)')
     bench.add_argument('--image', default='cfubench/solver:p2',
                        help='solver and Zone B grading image (default: cfubench/solver:p2)')
-    bench.add_argument('--grade-timeout', type=int, default=3600,
-                       help='per-job Zone B grading wall-clock limit')
+    bench.add_argument('--grade-timeout', type=int, default=embench.DEFAULT_GRADE_TIMEOUT,
+                       help='per-job Zone B grading wall-clock limit (default: 1800)')
     bench.add_argument('--vivado-slots', type=int, help='concurrent Vivado runs per checkout (1..16)')
     bench.add_argument('--allow-platform-drift', action='store_true',
                        help='local debugging only: allow a changed platform snapshot')
@@ -155,15 +158,16 @@ def parser():
     cmd.add_argument('--config', type=Path, help='dedicated solver-visible OpenCode JSON config')
     cmd.add_argument('--llm-config', default=None,
                      help='host-only original-style LLM config: name under agents/llm_configs or JSON path')
-    cmd.add_argument('--max-llm-calls', type=int, default=0,
-                     help='track-wide host proxy call limit (0 = unlimited)')
-    cmd.add_argument('--max-total-tokens', type=int, default=0,
-                     help='track-wide host proxy total-token limit (0 = unlimited)')
+    cmd.add_argument('--max-llm-calls', type=int, default=embench.DEFAULT_MAX_LLM_CALLS,
+                     help='track-wide host proxy call limit (0 = unlimited; default: 500)')
+    cmd.add_argument('--max-total-tokens', type=int, default=embench.DEFAULT_MAX_TOTAL_TOKENS,
+                     help='track-wide host proxy total-token limit (0 = unlimited; default: 20000000)')
     cmd.add_argument('--allow-network', action='store_true', help='share host network (open track only)')
-    cmd.add_argument('--timeout', type=int, default=1800, help='per-round solve budget in seconds')
+    cmd.add_argument('--timeout', type=int, default=embench.DEFAULT_SOLVE_TIMEOUT,
+                     help='per-round solve budget in seconds (default: 3600)')
     cmd.add_argument('--image', required=True, help='immutable solver image for both solving and Zone B grading')
-    cmd.add_argument('--grade-timeout', type=int, default=3600,
-                     help='total wall-clock limit for each Zone B grading container')
+    cmd.add_argument('--grade-timeout', type=int, default=embench.DEFAULT_GRADE_TIMEOUT,
+                     help='total wall-clock limit for each Zone B grading container (default: 1800)')
     cmd.add_argument('--mode', choices=('repair', 'optimize'), default='repair',
                      help='repair stops on a pass; optimize continues to max rounds')
     cmd.add_argument('--max-rounds', type=int, default=3, help='maximum sealed rounds')
@@ -183,7 +187,7 @@ def parser():
             executor.add_argument('--trusted-local', action='store_true',
                                   help='execute reviewed candidate code on this worker, outside the solver sandbox')
             executor.add_argument('--image', help='run grading in a read-only Zone B container from this image')
-            cmd.add_argument('--grade-timeout', type=int, default=3600,
+            cmd.add_argument('--grade-timeout', type=int, default=embench.DEFAULT_GRADE_TIMEOUT,
                              help='total wall-clock limit for the Zone B grading container')
             cmd.add_argument('--isolated-sim', action=argparse.BooleanOptionalAction, default=None,
                              help='release the sbt lock before simulation (pilot default: enabled)')
@@ -388,7 +392,7 @@ def dispatch(args):
                           'budget': {'max_llm_calls': args.max_llm_calls,
                                      'max_total_tokens': args.max_total_tokens}}
             else:
-                if args.max_llm_calls or args.max_total_tokens:
+                if not embench.llm_budget_flags_are_default(args):
                     raise ValueError('LLM budget flags require --llm-config')
                 if not args.model or '/' not in args.model or args.model.startswith('-'):
                     raise ValueError('expected provider/model, or use --llm-config')

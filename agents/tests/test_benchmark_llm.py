@@ -187,6 +187,32 @@ echo '{"type":"finish"}'
             agent.solve.assert_not_called()
         self.assertFalse(runs.run_dir("needs-net").exists())
 
+    def test_cli_default_solver_and_grading_budgets(self):
+        run_args = cli.parser().parse_args(
+            ["run", "--task", "crc32", "--model", "local/fake"]
+        )
+        self.assertEqual(run_args.timeout, 3600)
+        self.assertEqual(run_args.max_llm_calls, 500)
+        self.assertEqual(run_args.max_total_tokens, 20_000_000)
+        rng_args = cli.parser().parse_args(
+            ["run-and-grade", "--task", "crc32", "--model", "local/fake", "--image", "img"]
+        )
+        self.assertEqual(rng_args.grade_timeout, 1800)
+        bench_args = cli.parser().parse_args(["benchmark", "--preset", "mini"])
+        self.assertEqual(
+            (bench_args.timeout, bench_args.grade_timeout,
+             bench_args.max_llm_calls, bench_args.max_total_tokens),
+            (3600, 1800, 500, 20_000_000),
+        )
+        repair_args = cli.parser().parse_args(
+            ["repair", "--task", "crc32", "--model", "local/fake", "--image", "img"]
+        )
+        self.assertEqual(
+            (repair_args.timeout, repair_args.grade_timeout,
+             repair_args.max_llm_calls, repair_args.max_total_tokens),
+            (3600, 1800, 500, 20_000_000),
+        )
+
     def test_run_with_proxy_reports_budget_exhaustion_clearly(self):
         class FakeProxy:
             bound_address = ("127.0.0.1", 0)

@@ -18,6 +18,18 @@ TASKS = (
 LANGUAGES = ('spinal', 'verilog', 'amaranth')
 BACKENDS = ('yosys', 'vivado')
 TEMPLATE = 'skills/cfu-designer/assets/templates/cfu_intrinsics.h'
+DEFAULT_SOLVE_TIMEOUT = 3600
+DEFAULT_GRADE_TIMEOUT = 1800
+DEFAULT_MAX_LLM_CALLS = 500
+DEFAULT_MAX_TOTAL_TOKENS = 20_000_000
+
+
+def llm_budget_flags_are_default(args):
+    """True when proxy budget flags were omitted or kept at documented defaults."""
+    return (
+        args.max_llm_calls in (0, DEFAULT_MAX_LLM_CALLS)
+        and args.max_total_tokens in (0, DEFAULT_MAX_TOTAL_TOKENS)
+    )
 
 # Mini-5 is the benchmark subset defined in the original CfuGym repository
 # (docs/embench_presets.md and agents/experiments/harness/presets.py).  The

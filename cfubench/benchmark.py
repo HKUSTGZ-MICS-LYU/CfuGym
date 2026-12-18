@@ -126,7 +126,7 @@ def _validate_common_args(args, tasks: list[str]) -> str:
             raise ValueError("LLM config has no model")
         resolved_model = str(cfg["model"])
     else:
-        if args.max_llm_calls or args.max_total_tokens:
+        if not embench.llm_budget_flags_are_default(args):
             raise ValueError("LLM budget flags require --llm-config")
         if not args.model or "/" not in args.model or args.model.startswith("-"):
             raise ValueError("expected provider/model, or use --llm-config")

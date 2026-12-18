@@ -266,9 +266,8 @@ def dispatch(args, *, run_agent) -> dict:
         raise ValueError("keep rounds must be positive")
     if isinstance(args.grade_timeout, bool) or not isinstance(args.grade_timeout, int) or args.grade_timeout <= 0:
         raise ValueError("grade timeout must be a positive integer")
-    if args.max_llm_calls or args.max_total_tokens:
-        if not args.llm_config:
-            raise ValueError("LLM budget flags require --llm-config")
+    if not embench.llm_budget_flags_are_default(args) and not args.llm_config:
+        raise ValueError("LLM budget flags require --llm-config")
     cfg = None
     recipe = None
     if args.llm_config:
@@ -287,7 +286,7 @@ def dispatch(args, *, run_agent) -> dict:
             "llm_config": llm_config.describe(cfg, args.llm_config),
         }
     else:
-        if args.max_llm_calls or args.max_total_tokens:
+        if not embench.llm_budget_flags_are_default(args):
             raise ValueError("LLM budget flags require --llm-config")
         if not args.model or "/" not in args.model or args.model.startswith("-"):
             raise ValueError("expected provider/model, or use --llm-config")
