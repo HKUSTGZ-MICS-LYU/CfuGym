@@ -24,7 +24,7 @@ DEFAULT_TEMPERATURE = 0.7
 # ``reasoning_effort`` follows the OpenAI spelling; ``thinking_body`` lets a
 # gateway use its own switch shape.
 DEFAULT_REASONING_EFFORT = "high"
-VALID_REASONING_EFFORTS = ("minimal", "low", "medium", "high")
+VALID_REASONING_EFFORTS = ("minimal", "low", "medium", "high", "xhigh", "max")
 # OpenAI/Azure reasoning models hide chain-of-thought and expose a summary only
 # when the Responses request asks for one; "auto" lets the provider choose.
 DEFAULT_REASONING_SUMMARY = "auto"

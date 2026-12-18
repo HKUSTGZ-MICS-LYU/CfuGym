@@ -23,7 +23,7 @@ python3 agents/run_cfu_agent.py --task "..." --llm-config deepseek --dry-run
 | `temperature` | no | Sampling temperature | `0.7` |
 | `timeout` | no | Request timeout in seconds | `120` |
 | `thinking` | no | Request model reasoning/thinking (`true`/`false`) | `true` (on) |
-| `reasoning_effort` | no | Thinking effort: `minimal` \| `low` \| `medium` \| `high` | `high` when thinking is on |
+| `reasoning_effort` | no | Thinking effort: `minimal` \| `low` \| `medium` \| `high` \| `xhigh` \| `max` | `high` when thinking is on |
 | `reasoning_summary` | no | Responses `reasoning.summary`: `auto` \| `concise` \| `detailed`, or `""` to disable | `auto` when thinking is on |
 | `stream` | no | Stream output tokens (live progress, per-chunk read timeout) | `true` |
 | `thinking_body` | no | Exact `extra_body` used to enable thinking on a chat endpoint | `{"thinking": {"type": "enabled"}}` |

@@ -201,6 +201,8 @@ class ThinkingConfigTest(unittest.TestCase):
             ({"thinking": True}, True, "high"),
             ({"thinking": True, "reasoning_effort": "high"}, True, "high"),
             ({"reasoning_effort": "low"}, True, "low"),          # effort implies thinking
+            ({"reasoning_effort": "xhigh"}, True, "xhigh"),
+            ({"reasoning_effort": "max"}, True, "max"),
             ({"thinking": False, "reasoning_effort": "high"}, False, None),
             ({"thinking": "true"}, True, "high"),
             ({"thinking": "off"}, False, None),
