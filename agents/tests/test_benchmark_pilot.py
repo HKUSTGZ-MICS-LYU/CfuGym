@@ -39,8 +39,8 @@ class PilotTest(unittest.TestCase):
                 with file.open('a') as f:
                     f.write('\n# edit\n' if file.suffix == '.py' else '\n// edit\n')
         src = work / 'src/crc_32.c'
-        src.write_text(src.read_text().replace('UPDC32 (rand_beebs (), oldcrc32)',
-                                                'cfu_compute(rand_beebs(), oldcrc32)'))
+        src.write_text(src.read_text().replace('UPDC32 (buf[i], oldcrc32)',
+                                                'cfu_compute(buf[i], oldcrc32)'))
 
     def test_catalog_and_verifier_roundtrip(self):
         self.assertEqual(len(set(embench.TASKS)), 19)
@@ -295,7 +295,7 @@ if bench check >/dev/null; then
   exit 12
 fi
 echo '// edit' >> design/AgentCfuVerilog.v
-sed -i 's/UPDC32 (rand_beebs (), oldcrc32)/cfu_compute(rand_beebs(), oldcrc32)/' src/crc_32.c
+sed -i 's/UPDC32 (buf\\[i\\], oldcrc32)/cfu_compute(buf[i], oldcrc32)/' src/crc_32.c
 bench check >/dev/null
 bench submit >/dev/null
 echo '{"type":"finish"}'
