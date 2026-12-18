@@ -55,6 +55,10 @@ def summarize(entry, preset):
     meta = {k: entry[k] for k in ('model', 'agent', 'language')}
     if meta['language'] not in LANGUAGES or not all(isinstance(s, str) and s.strip() for s in meta.values()):
         raise ValueError('invalid model, agent or HDL')
+    provider = entry.get('provider')
+    if provider is not None and (not isinstance(provider, str) or not provider.strip()):
+        raise ValueError('provider must be a non-empty string or null')
+    meta['provider'] = provider.strip() if provider else None
     effort = entry.get('reasoning_effort')
     if effort is not None and (not isinstance(effort, str) or not effort.strip()):
         raise ValueError('reasoning_effort must be a non-empty label or null')
@@ -103,7 +107,8 @@ def build():
     output = dict(suites={}, defaults=benchmark_defaults())
     for name, preset in PRESETS.items():
         entries = [summarize(e, preset) for e in data.get(name, [])]
-        configs = {(e['model'], e['agent'], e['language'], e['reasoning_effort'], e['plan_first']) for e in entries}
+        configs = {(e['model'], e['provider'], e['agent'], e['language'],
+                    e['reasoning_effort'], e['plan_first']) for e in entries}
         if len(configs) != len(entries):
             raise ValueError(f'duplicate configuration in {name}')
         entries.sort(key=lambda e: -e['score'])

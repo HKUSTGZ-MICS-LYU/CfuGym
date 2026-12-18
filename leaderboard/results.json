@@ -1,7 +1,8 @@
 {
   "mini": [
     {
-      "model": "DeepSeek V4.1 Flash-1017 (Provider=HKUST(GZ))",
+      "model": "DeepSeek V4.1 Flash-1017",
+      "provider": "HKUST(GZ)",
       "agent": "opencode",
       "language": "spinal",
       "reasoning_effort": "high",

@@ -39,6 +39,7 @@ suite remains empty. Each array item has this shape
 ```json
 {
   "model": "Model version",
+  "provider": "Provider / organisation",
   "agent": "Agent version",
   "language": "verilog",
   "reasoning_effort": "high",
@@ -67,6 +68,9 @@ and exclude local drift, Vivado, repair and optimize runs before export.
   `config.reasoning_effort` for `reasoning_effort`, or `"off"` when thinking
   was explicitly disabled. If either setting is unknown, omit it or use `null`
   (shown as `—`). Different effort or Plan settings are separate configurations.
+- `provider` is the serving organisation or endpoint label (for example
+  `HKUST(GZ)`). It is shown as its own column and participates in configuration
+  uniqueness; omit it or use `null` if unknown.
 - Use `status` from the final grade, cycles from `gates.sim` and `num_cells`
   from `gates.cost`. A pass needs ≥1.05× and ≤100,000 cells. `failed`, `invalid`,
   `timeout` and `no_submission` earn zero; resolve infrastructure errors first.

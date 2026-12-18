@@ -74,9 +74,9 @@ function heading(key) {
   return `<th aria-sort="${active ? (order > 0 ? 'ascending' : 'descending') : 'none'}"><button data-sort="${key}" title="${columns[key][1]}">${columns[key][0]}${icon(active ? order > 0 ? 'up' : 'down' : 'sort')}</button></th>`;
 }
 function table() {
-  return `<div class="scroll"><table class="rankings"><thead><tr><th>Rank</th><th>Model / Agent</th><th>HDL</th><th title="Separate planning phase before implementation">Plan</th>${Object.keys(columns).map(heading).join('')}<th></th></tr></thead><tbody>${visible.map(e => `
+  return `<div class="scroll"><table class="rankings"><thead><tr><th>Rank</th><th>Model / Agent</th><th>Provider</th><th>HDL</th><th title="Separate planning phase before implementation">Plan</th>${Object.keys(columns).map(heading).join('')}<th></th></tr></thead><tbody>${visible.map(e => `
     <tr data-id="${e.id}"><td>${rank(e.rank)}</td><td><button class="open" aria-haspopup="dialog">${identity(e)}</button></td>
-    <td>${languages[e.language]}</td><td><span class="plan${e.plan_first ? ' enabled' : ''}">${filterLabels.plan_first(e.plan_first)}</span></td>
+    <td>${esc(e.provider ?? '—')}</td><td>${languages[e.language]}</td><td><span class="plan${e.plan_first ? ' enabled' : ''}">${filterLabels.plan_first(e.plan_first)}</span></td>
     <td><div class="score">${metric('score', e.score)}<span class="track"><span style="width:${e.score}%"></span></span></div></td>
     ${['passed', 'speed', 'cells', 'cost', 'average'].map(k => `<td>${metric(k, e[k])}</td>`).join('')}<td>${icon('right')}</td></tr>`).join('')}</tbody></table></div>`;
 }
@@ -95,7 +95,7 @@ function render() {
   $('#presets').innerHTML = Object.entries(board.suites).map(([key, s]) => `<button data-preset="${key}" aria-pressed="${key === preset}">${label(key)} <span>${s.tasks.length}</span></button>`).join('');
   const {entries} = suite();
   visible = entries.map((e, id) => ({...e, id, rank: entries.findIndex(a => a.score === e.score) + 1}))
-    .filter(e => `${e.model} ${e.agent}`.toLowerCase().includes(query) && filters.every(k => String(e[k]) === $('#' + k).value));
+    .filter(e => `${e.model} ${e.provider ?? ''} ${e.agent}`.toLowerCase().includes(query) && filters.every(k => String(e[k]) === $('#' + k).value));
   if (page === 'leaderboard') visible.sort((a, b) => {
     const x = a[sortKey], y = b[sortKey];
     return x == null || y == null ? (x == null) - (y == null) : order * (x - y);
@@ -116,9 +116,9 @@ function details(id, task) {
   $('.selected')?.scrollIntoView({block: 'center'});
 }
 function exportCSV() {
-  const rows = [['source', 'suite', 'rank', 'model', ...filterKeys, ...Object.keys(columns), 'task', 'status', 'task_score', 'speedup', 'num_cells', 'task_cost_usd']];
+  const rows = [['source', 'suite', 'rank', 'model', 'provider', ...filterKeys, ...Object.keys(columns), 'task', 'status', 'task_score', 'speedup', 'num_cells', 'task_cost_usd']];
   for (const e of visible) for (const [t, r] of Object.entries(e.results)) {
-    rows.push(['reviewed', preset, e.rank, e.model, ...filterKeys.map(k => e[k]), ...Object.keys(columns).map(k => e[k]), t, r.status, r.score, r.speed, r.cells, r.cost]);
+    rows.push(['reviewed', preset, e.rank, e.model, e.provider ?? '', ...filterKeys.map(k => e[k]), ...Object.keys(columns).map(k => e[k]), t, r.status, r.score, r.speed, r.cells, r.cost]);
   }
   const quote = v => '"' + String(v ?? '').replace(/^\s*[=+@-]/, "'$&").replaceAll('"', '""') + '"';
   const csv = rows.map(row => row.map(quote).join(',')).join('\r\n');

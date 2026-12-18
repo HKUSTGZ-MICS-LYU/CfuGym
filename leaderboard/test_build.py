@@ -22,6 +22,7 @@ class LeaderboardTest(unittest.TestCase):
         row = build.summarize(self.entry, self.preset)
         self.assertAlmostEqual(row['score'], 50 / 1.1 * 4 / 19)
         self.assertEqual((row['passed'], row['speed'], row['cells']), (1, 2, 10_000))
+        self.assertIsNone(row['provider'])
         self.assertAlmostEqual(row['cost'], 14)
         self.assertAlmostEqual(row['average'], 2.8)
 
@@ -51,6 +52,11 @@ class LeaderboardTest(unittest.TestCase):
                        dict(reasoning_effort=True)]:
             with self.assertRaises(ValueError):
                 build.summarize(dict(self.entry, **fields), self.preset)
+        row = build.summarize(dict(self.entry, provider=' HKUST(GZ) '), self.preset)
+        self.assertEqual(row['provider'], 'HKUST(GZ)')
+        for provider in ('', ' ', True):
+            with self.assertRaises(ValueError):
+                build.summarize(dict(self.entry, provider=provider), self.preset)
 
     def test_effort_and_plan_distinguish_configurations(self):
         with TemporaryDirectory() as d, patch.object(build, 'ROOT', Path(d)):
