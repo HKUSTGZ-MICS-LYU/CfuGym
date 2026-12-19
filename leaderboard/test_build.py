@@ -22,6 +22,7 @@ class LeaderboardTest(unittest.TestCase):
         row = build.summarize(self.entry, self.preset)
         self.assertAlmostEqual(row['score'], 50 / 1.1 * 4 / 19)
         self.assertEqual((row['passed'], row['speed'], row['cells']), (1, 2, 10_000))
+        self.assertEqual((row['input_tokens'], row['output_tokens']), (5_000_000, 500_000))
         self.assertIsNone(row['provider'])
         self.assertAlmostEqual(row['cost'], 14)
         self.assertAlmostEqual(row['average'], 2.8)
@@ -30,9 +31,23 @@ class LeaderboardTest(unittest.TestCase):
         self.first.update(status='timeout', usage=None)
         row = build.summarize(self.entry, self.preset)
         self.assertEqual(row['score'], 0)
-        for key in ['speed', 'cells', 'cost', 'average']:
+        for key in ['speed', 'cells', 'input_tokens', 'output_tokens', 'cost', 'average']:
             self.assertIsNone(row[key])
         self.assertIsNone(build.cost(self.entry['results']['tarfind']['usage'], None))
+
+    def test_token_totals_do_not_require_prices(self):
+        row = build.summarize(dict(self.entry, prices=None), self.preset)
+        self.assertEqual((row['input_tokens'], row['output_tokens']), (5_000_000, 500_000))
+        self.assertIsNone(row['cost'])
+        task = row['results']['nettle-sha256']
+        self.assertEqual((task['input_tokens'], task['output_tokens']), (1_000_000, 100_000))
+        base = dict(input_tokens=1_000_000, cached_input_tokens=200_000, output_tokens=100_000)
+        for usage in [dict(base, cached_input_tokens=1_000_001),
+                      dict(base, input_tokens=True),
+                      dict(base, output_tokens=-1)]:
+            self.first['usage'] = usage
+            with self.assertRaises(ValueError):
+                build.summarize(self.entry, self.preset)
 
     def test_budget_statuses_are_distinct_zero_score_outcomes(self):
         for status in ('timeout', 'budget_exhausted', 'no_submission'):
@@ -100,7 +115,10 @@ class LeaderboardTest(unittest.TestCase):
             build.build()
             js = (Path(d) / '_site/data.js').read_text()
             self.assertNotIn('sensitive', js)
-            self.assertNotIn('input_tokens', js)
+            self.assertNotIn('cached_input_tokens', js)
             output = json.loads(js.removeprefix('const board = ').strip().removesuffix(';'))
             self.assertEqual(output['suites']['full']['entries'], [])
-            self.assertEqual(len(output['suites']['mini']['entries']), 1)
+            entries = output['suites']['mini']['entries']
+            self.assertEqual(len(entries), 1)
+            self.assertEqual((entries[0]['input_tokens'], entries[0]['output_tokens']), (5_000_000, 500_000))
+            self.assertEqual(entries[0]['results']['nettle-sha256']['input_tokens'], 1_000_000)

@@ -81,10 +81,14 @@ and exclude local drift, Vivado, repair and optimize runs before export.
   budget was exhausted. Keep the usage for all failed attempts.
 - Use proxy `usage` including cached tokens in the input total; `prices` are
   snapshot USD per million tokens. Omit unknown prices or usage for **N/A**.
-  Include failed attempts. Full averages 19 scores; Mini uses stratum weights
-  for scores only. Costs always sum the actual tasks. See Methodology in the UI.
+  Include failed attempts. The leaderboard shows summed `input_tokens` (cached
+  included) and `output_tokens`, plus per-task counts in the details view.
+  Missing usage makes that total **N/A**. Full averages 19 scores; Mini uses
+  stratum weights for scores only. Token and cost totals always sum the actual
+  tasks. See Methodology in the UI.
 - CSV exports the current filtered rows, one line per task with repeated suite
-  aggregates. Sum `task_cost_usd`, not the repeated aggregate `cost` column.
+  aggregates. Sum `task_input_tokens`, `task_output_tokens` and
+  `task_cost_usd`, not the repeated aggregate columns.
 
 ## Assets
 

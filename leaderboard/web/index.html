@@ -69,8 +69,8 @@
       <h2>Full and Mini</h2>
       <p>Full averages all 19 scores equally. Mini averages five scores using historical stratum weights: <span id="weights"></span>. Weights affect only the score, not costs or pass counts. Ranks are computed separately before filtering.</p>
       <p>Pass@1 shows passes out of all tasks. Speedup is the geometric mean and cells the median across passed tasks only. Neither number alone measures coverage.</p>
-      <h2>Inference costs</h2>
-      <p>Total cost includes failed attempts. We multiply uncached input, cached input and output tokens by their respective USD rates per million tokens. Cost per bench divides the total by the number of tasks. Missing rates or usage yield N/A, not zero. Dollar costs never affect CFU Score.</p>
+      <h2>Inference costs and tokens</h2>
+      <p>Token and cost totals include failed attempts. Input tokens include cached tokens; output tokens are the generated tokens. Cost multiplies uncached input, cached input and output tokens by their respective USD rates per million tokens. Cost per bench divides the total by the number of tasks. Missing rates or usage yield N/A, not zero. Dollar costs and token counts never affect CFU Score.</p>
     </section>
     <noscript>Enable JavaScript to view the interactive results.</noscript>
   </main>

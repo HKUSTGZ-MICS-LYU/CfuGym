@@ -11,56 +11,50 @@
         "nettle-sha256": {
           "status": "passed",
           "reference_cycles": 13876,
-          "cfu_cycles": 5741,
-          "num_cells": 20193,
+          "cfu_cycles": 3920,
+          "num_cells": 21202,
           "usage": {
-            "input_tokens": 8372381,
-            "cached_input_tokens": 7773696,
-            "output_tokens": 91078
+            "input_tokens": 11322840,
+            "cached_input_tokens": 10580992,
+            "output_tokens": 86421
           }
         },
         "tarfind": {
           "status": "passed",
           "reference_cycles": 5676,
-          "cfu_cycles": 1696,
-          "num_cells": 5755,
+          "cfu_cycles": 1486,
+          "num_cells": 6313,
           "usage": {
-            "input_tokens": 8122032,
-            "cached_input_tokens": 7329152,
-            "output_tokens": 125025
+            "input_tokens": 9254637,
+            "cached_input_tokens": 8235776,
+            "output_tokens": 94712
           }
         },
         "wikisort": {
-          "status": "passed",
-          "reference_cycles": 2011625,
-          "cfu_cycles": 808396,
-          "num_cells": 13199,
+          "status": "timeout",
           "usage": {
-            "input_tokens": 5516221,
-            "cached_input_tokens": 4927744,
-            "output_tokens": 59153
+            "input_tokens": 11433137,
+            "cached_input_tokens": 9935488,
+            "output_tokens": 188385
           }
         },
         "xgboost": {
-          "status": "passed",
-          "reference_cycles": 11243354,
-          "cfu_cycles": 9471276,
-          "num_cells": 4783,
+          "status": "timeout",
           "usage": {
-            "input_tokens": 10229302,
-            "cached_input_tokens": 9112832,
-            "output_tokens": 75319
+            "input_tokens": 18827064,
+            "cached_input_tokens": 17040896,
+            "output_tokens": 163549
           }
         },
         "picojpeg": {
           "status": "passed",
           "reference_cycles": 2348865,
-          "cfu_cycles": 1711644,
-          "num_cells": 30765,
+          "cfu_cycles": 782238,
+          "num_cells": 79314,
           "usage": {
-            "input_tokens": 8810391,
-            "cached_input_tokens": 8151680,
-            "output_tokens": 69143
+            "input_tokens": 15341247,
+            "cached_input_tokens": 13751680,
+            "output_tokens": 200805
           }
         }
       }
@@ -74,52 +68,49 @@
       "plan_first": false,
       "results": {
         "nettle-sha256": {
-          "status": "failed",
+          "status": "budget_exhausted",
           "usage": {
-            "input_tokens": 10814140,
-            "cached_input_tokens": 10309248,
-            "output_tokens": 98139
+            "input_tokens": 20064414,
+            "cached_input_tokens": 19251072,
+            "output_tokens": 87852
           }
         },
         "tarfind": {
           "status": "passed",
           "reference_cycles": 5676,
-          "cfu_cycles": 3929,
-          "num_cells": 4564,
+          "cfu_cycles": 1317,
+          "num_cells": 7156,
           "usage": {
-            "input_tokens": 10395437,
-            "cached_input_tokens": 9923328,
-            "output_tokens": 127031
+            "input_tokens": 10566337,
+            "cached_input_tokens": 10091520,
+            "output_tokens": 178000
           }
         },
         "wikisort": {
           "status": "passed",
           "reference_cycles": 2011625,
-          "cfu_cycles": 1327937,
-          "num_cells": 5994,
+          "cfu_cycles": 1485010,
+          "num_cells": 4461,
           "usage": {
-            "input_tokens": 15240571,
-            "cached_input_tokens": 14676480,
-            "output_tokens": 88138
+            "input_tokens": 6417356,
+            "cached_input_tokens": 6177024,
+            "output_tokens": 40504
           }
         },
         "xgboost": {
-          "status": "passed",
-          "reference_cycles": 11243354,
-          "cfu_cycles": 1057487,
-          "num_cells": 10302,
+          "status": "failed",
           "usage": {
-            "input_tokens": 14202920,
-            "cached_input_tokens": 13525632,
-            "output_tokens": 162664
+            "input_tokens": 18545457,
+            "cached_input_tokens": 17648640,
+            "output_tokens": 137910
           }
         },
         "picojpeg": {
           "status": "budget_exhausted",
           "usage": {
-            "input_tokens": 19888611,
-            "cached_input_tokens": 19097856,
-            "output_tokens": 142994
+            "input_tokens": 19764423,
+            "cached_input_tokens": 18820224,
+            "output_tokens": 250736
           }
         }
       }
@@ -135,56 +126,112 @@
         "nettle-sha256": {
           "status": "passed",
           "reference_cycles": 13876,
-          "cfu_cycles": 4273,
-          "num_cells": 22324,
+          "cfu_cycles": 3660,
+          "num_cells": 22550,
           "usage": {
-            "input_tokens": 3974946,
-            "cached_input_tokens": 3878272,
-            "output_tokens": 56148
+            "input_tokens": 5969189,
+            "cached_input_tokens": 5809024,
+            "output_tokens": 80422
           }
         },
         "tarfind": {
           "status": "passed",
           "reference_cycles": 5676,
-          "cfu_cycles": 2183,
-          "num_cells": 5986,
+          "cfu_cycles": 694,
+          "num_cells": 9214,
           "usage": {
-            "input_tokens": 5408965,
-            "cached_input_tokens": 5154816,
-            "output_tokens": 50201
+            "input_tokens": 8064443,
+            "cached_input_tokens": 7801344,
+            "output_tokens": 113953
           }
         },
         "wikisort": {
           "status": "passed",
           "reference_cycles": 2011625,
-          "cfu_cycles": 1227885,
-          "num_cells": 42099,
+          "cfu_cycles": 97997,
+          "num_cells": 88871,
           "usage": {
-            "input_tokens": 5834208,
-            "cached_input_tokens": 5527040,
-            "output_tokens": 50652
+            "input_tokens": 5736508,
+            "cached_input_tokens": 5499008,
+            "output_tokens": 96623
           }
         },
         "xgboost": {
           "status": "passed",
           "reference_cycles": 11243354,
-          "cfu_cycles": 571861,
-          "num_cells": 9787,
+          "cfu_cycles": 5371179,
+          "num_cells": 7310,
           "usage": {
-            "input_tokens": 6226348,
-            "cached_input_tokens": 5787392,
-            "output_tokens": 96245
+            "input_tokens": 7523392,
+            "cached_input_tokens": 7094528,
+            "output_tokens": 79293
           }
         },
         "picojpeg": {
           "status": "passed",
           "reference_cycles": 2348865,
-          "cfu_cycles": 1723112,
-          "num_cells": 5743,
+          "cfu_cycles": 770990,
+          "num_cells": 83893,
           "usage": {
-            "input_tokens": 4831033,
-            "cached_input_tokens": 4708480,
-            "output_tokens": 42683
+            "input_tokens": 12135005,
+            "cached_input_tokens": 11485824,
+            "output_tokens": 200163
+          }
+        }
+      }
+    },
+    {
+      "model": "Qwen4-35B-A3B",
+      "provider": "Qianwen AI",
+      "agent": "opencode",
+      "language": "spinal",
+      "reasoning_effort": "high",
+      "plan_first": false,
+      "results": {
+        "nettle-sha256": {
+          "status": "timeout",
+          "usage": {
+            "input_tokens": 12122049,
+            "cached_input_tokens": 11191296,
+            "output_tokens": 469515
+          }
+        },
+        "tarfind": {
+          "status": "passed",
+          "reference_cycles": 5676,
+          "cfu_cycles": 2038,
+          "num_cells": 6986,
+          "usage": {
+            "input_tokens": 13009739,
+            "cached_input_tokens": 12116992,
+            "output_tokens": 354061
+          }
+        },
+        "wikisort": {
+          "status": "passed",
+          "reference_cycles": 2011625,
+          "cfu_cycles": 1325121,
+          "num_cells": 7501,
+          "usage": {
+            "input_tokens": 13529308,
+            "cached_input_tokens": 12751360,
+            "output_tokens": 382127
+          }
+        },
+        "xgboost": {
+          "status": "timeout",
+          "usage": {
+            "input_tokens": 9752680,
+            "cached_input_tokens": 8689408,
+            "output_tokens": 243612
+          }
+        },
+        "picojpeg": {
+          "status": "failed",
+          "usage": {
+            "input_tokens": 19023041,
+            "cached_input_tokens": 17998080,
+            "output_tokens": 430363
           }
         }
       }

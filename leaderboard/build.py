@@ -25,13 +25,24 @@ def count(value, minimum=0):
 def cost(usage, prices):
     if usage is None or prices is None:
         return None
-    inp, cached, out = (count(usage[k]) for k in ('input_tokens', 'cached_input_tokens', 'output_tokens'))
-    if cached > inp:
-        raise ValueError('cached input exceeds total input')
+    inp, cached, out = usage_counts(usage)
     rates = [prices[k] for k in ('input', 'cached', 'output')]
     if not all(type(p) in (float, int) and math.isfinite(p) and p >= 0 for p in rates):
         raise ValueError('invalid USD rate')
     return sum(n * p for n, p in zip((inp - cached, cached, out), rates)) / 1_000_000
+
+
+def usage_counts(usage):
+    if usage is None:
+        return None
+    inp, cached, out = (count(usage[k]) for k in ('input_tokens', 'cached_input_tokens', 'output_tokens'))
+    if cached > inp:
+        raise ValueError('cached input exceeds total input')
+    return inp, cached, out
+
+
+def total(values):
+    return None if None in values else sum(values)
 
 
 def task_result(record, prices):
@@ -48,8 +59,12 @@ def task_result(record, prices):
             raise ValueError('passed result contradicts v1 gates')
         speed = ref / cfu
         score = 100 * (1 - cfu / ref) / (1 + cells / LIMIT)
+    usage = record.get('usage')
+    tokens = usage_counts(usage)
     return dict(status=status, score=score, speed=speed, cells=cells,
-                cost=cost(record.get('usage'), prices))
+                input_tokens=tokens[0] if tokens else None,
+                output_tokens=tokens[2] if tokens else None,
+                cost=cost(usage, prices))
 
 
 def summarize(entry, preset):
@@ -75,11 +90,13 @@ def summarize(entry, preset):
     weights = weights or dict.fromkeys(tasks, 1)
     score = sum(results[t]['score'] * weights[t] for t in tasks) / sum(weights.values())
     costs = [r['cost'] for r in results.values()]
-    total = None if None in costs else sum(costs)
+    cost_total = total(costs)
     return dict(**meta, results=results, score=score, passed=len(passed),
                 speed=geometric_mean(r['speed'] for r in passed) if passed else None,
                 cells=median(r['cells'] for r in passed) if passed else None,
-                cost=total, average=total / len(tasks) if total is not None else None)
+                input_tokens=total([r['input_tokens'] for r in results.values()]),
+                output_tokens=total([r['output_tokens'] for r in results.values()]),
+                cost=cost_total, average=cost_total / len(tasks) if cost_total is not None else None)
 
 
 def unique_keys(pairs):

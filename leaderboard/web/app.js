@@ -32,6 +32,8 @@ const columns = {
   passed: ['Pass@1', 'Passed tasks / total tasks'],
   speed: ['Speedup', 'Geometric mean across passed tasks'],
   cells: ['Cells', 'Median Yosys cells across passed tasks'],
+  input_tokens: ['Input tokens', 'Total input tokens across all tasks, cached included'],
+  output_tokens: ['Output tokens', 'Total output tokens across all tasks'],
   cost: ['Total cost', 'Total inference cost in USD'],
   average: ['Cost / bench', 'Mean inference cost per task in USD']
 };
@@ -60,6 +62,11 @@ const metric = (key, value) => {
   if (value == null) return 'N/A';
   switch (key) {
     case 'cells': return value.toLocaleString('en-US');
+    case 'input_tokens': case 'output_tokens':
+      if (value >= 1e9) return (value / 1e9).toFixed(2) + 'B';
+      if (value >= 1e6) return (value / 1e6).toFixed(2) + 'M';
+      if (value >= 1e3) return (value / 1e3).toFixed(1) + 'K';
+      return value.toLocaleString('en-US');
     case 'cost': case 'average': return '$' + value.toFixed(2);
     case 'speed': return value.toFixed(2) + '×';
     case 'passed': return `${value}<span class="denom">/${suite().tasks.length}</span>`;
@@ -90,7 +97,7 @@ function table() {
     <tr data-id="${e.id}"><td>${rank(e.rank)}</td><td><button class="open" aria-haspopup="dialog">${identity(e)}</button></td>
     <td>${esc(e.provider ?? '—')}</td><td>${languages[e.language]}</td><td><span class="plan${e.plan_first ? ' enabled' : ''}">${filterLabels.plan_first(e.plan_first)}</span></td>
     <td><div class="score">${metric('score', e.score)}<span class="track"><span style="width:${e.score}%"></span></span></div></td>
-    ${['passed', 'speed', 'cells', 'cost', 'average'].map(k => `<td>${metric(k, e[k])}</td>`).join('')}<td>${icon('right')}</td></tr>`).join('')}</tbody></table></div>`;
+    ${['passed', 'speed', 'cells', 'input_tokens', 'output_tokens', 'cost', 'average'].map(k => `<td${['input_tokens', 'output_tokens'].includes(k) && e[k] != null ? ` title="${e[k].toLocaleString('en-US')}"` : ''}>${metric(k, e[k])}</td>`).join('')}<td>${icon('right')}</td></tr>`).join('')}</tbody></table></div>`;
 }
 function matrix() {
   const {tasks, weights} = suite();
@@ -121,16 +128,16 @@ function render() {
 function details(id, task) {
   const e = suite().entries[id];
   $('#identity').innerHTML = `<div id="detail-name">${identity(e, true)}</div>`;
-  $('#breakdown').innerHTML = `<div class="stats"><strong>${label(preset)} · ${metric('score', e.score)} pts</strong><span>${metric('passed', e.passed)} passed</span><span>${metric('cost', e.cost)} total</span><span>${metric('average', e.average)} / bench</span></div>
-    <div class="scroll"><table><thead><tr><th>Benchmark</th><th>Status</th><th>Score</th><th>Speedup</th><th>Cells</th><th>Cost</th></tr></thead><tbody>${Object.entries(e.results).map(([name, r]) => `<tr class="${name === task ? 'selected' : ''}"><td>${name}</td><td class="${r.status === 'passed' ? 'pass' : 'fail'}">${statusLabel(r.status)}</td>${['score', 'speed', 'cells', 'cost'].map(k => `<td>${metric(k, r[k])}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
+  $('#breakdown').innerHTML = `<div class="stats"><strong>${label(preset)} · ${metric('score', e.score)} pts</strong><span>${metric('passed', e.passed)} passed</span><span>${metric('input_tokens', e.input_tokens)} input tokens</span><span>${metric('output_tokens', e.output_tokens)} output tokens</span><span>${metric('cost', e.cost)} total</span><span>${metric('average', e.average)} / bench</span></div>
+    <div class="scroll"><table><thead><tr><th>Benchmark</th><th>Status</th><th>Score</th><th>Speedup</th><th>Cells</th><th>Input tokens</th><th>Output tokens</th><th>Cost</th></tr></thead><tbody>${Object.entries(e.results).map(([name, r]) => `<tr class="${name === task ? 'selected' : ''}"><td>${name}</td><td class="${r.status === 'passed' ? 'pass' : 'fail'}">${statusLabel(r.status)}</td>${['score', 'speed', 'cells', 'input_tokens', 'output_tokens', 'cost'].map(k => `<td>${metric(k, r[k])}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
   $('#detail').showModal();
   $('#detail').scrollTop = 0;
   $('.selected')?.scrollIntoView({block: 'center'});
 }
 function exportCSV() {
-  const rows = [['source', 'suite', 'rank', 'model', 'provider', ...filterKeys, ...Object.keys(columns), 'task', 'status', 'task_score', 'speedup', 'num_cells', 'task_cost_usd']];
+  const rows = [['source', 'suite', 'rank', 'model', 'provider', ...filterKeys, ...Object.keys(columns), 'task', 'status', 'task_score', 'speedup', 'num_cells', 'task_input_tokens', 'task_output_tokens', 'task_cost_usd']];
   for (const e of visible) for (const [t, r] of Object.entries(e.results)) {
-    rows.push(['reviewed', preset, e.rank, e.model, e.provider ?? '', ...filterKeys.map(k => e[k]), ...Object.keys(columns).map(k => e[k]), t, r.status, r.score, r.speed, r.cells, r.cost]);
+    rows.push(['reviewed', preset, e.rank, e.model, e.provider ?? '', ...filterKeys.map(k => e[k]), ...Object.keys(columns).map(k => e[k]), t, r.status, r.score, r.speed, r.cells, r.input_tokens, r.output_tokens, r.cost]);
   }
   const quote = v => '"' + String(v ?? '').replace(/^\s*[=+@-]/, "'$&").replaceAll('"', '""') + '"';
   const csv = rows.map(row => row.map(quote).join(',')).join('\r\n');
@@ -191,7 +198,7 @@ $('#board').onclick = event => {
   const {sort, preset: key} = action.dataset;
   if (key) { preset = key; render(); }
   if (sort) {
-    order = sortKey === sort ? -order : ['cost', 'average', 'cells'].includes(sort) ? 1 : -1;
+    order = sortKey === sort ? -order : ['cost', 'average', 'cells', 'input_tokens', 'output_tokens'].includes(sort) ? 1 : -1;
     sortKey = sort;
     render();
     $(`[data-sort="${sort}"]`).focus({preventScroll: true});
