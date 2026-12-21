@@ -2,6 +2,10 @@
 
 Start with the [project overview](../README.md) for current capabilities or the [benchmark design](../benchmark_docs/README.md) for the proposed system. English is the primary language for maintained documentation. Archived notes retain their original language and may describe older revisions, machines, or unpublished experiments.
 
+## Prompt contract
+
+- [Prompt writing rules](PROMPT.md) — task instructions, runtime phases, repair feedback and approval policy
+
 ## Reproducing the reference solver
 
 - [Solver manual](../agents/LEGACY.md) and [hardware/software walkthrough](cfu_agent_sw_hw_coding_system.md)
