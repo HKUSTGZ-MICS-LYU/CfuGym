@@ -302,6 +302,136 @@
           }
         }
       }
+    },
+    {
+      "model": "DeepSeek V4.1 Flash-1214",
+      "provider": "DeepSeek",
+      "agent": "opencode",
+      "language": "spinal",
+      "reasoning_effort": "high",
+      "plan_first": true,
+      "results": {
+        "nettle-sha256": {
+          "status": "passed",
+          "reference_cycles": 13876,
+          "cfu_cycles": 3810,
+          "num_cells": 20288,
+          "usage": {
+            "input_tokens": 7530255,
+            "cached_input_tokens": 7336960,
+            "output_tokens": 67066
+          }
+        },
+        "tarfind": {
+          "status": "passed",
+          "reference_cycles": 5676,
+          "cfu_cycles": 2983,
+          "num_cells": 4524,
+          "usage": {
+            "input_tokens": 1510239,
+            "cached_input_tokens": 1472640,
+            "output_tokens": 28200
+          }
+        },
+        "wikisort": {
+          "status": "passed",
+          "reference_cycles": 2011625,
+          "cfu_cycles": 653804,
+          "num_cells": 41107,
+          "usage": {
+            "input_tokens": 4222358,
+            "cached_input_tokens": 4153856,
+            "output_tokens": 50483
+          }
+        },
+        "xgboost": {
+          "status": "passed",
+          "reference_cycles": 11243354,
+          "cfu_cycles": 4376893,
+          "num_cells": 8147,
+          "usage": {
+            "input_tokens": 7332573,
+            "cached_input_tokens": 7073280,
+            "output_tokens": 53230
+          }
+        },
+        "picojpeg": {
+          "status": "passed",
+          "reference_cycles": 2348865,
+          "cfu_cycles": 1754327,
+          "num_cells": 37133,
+          "usage": {
+            "input_tokens": 2571770,
+            "cached_input_tokens": 2527232,
+            "output_tokens": 33742
+          }
+        }
+      }
+    },
+    {
+      "model": "Muse Ember 1.1",
+      "provider": "Meta",
+      "agent": "opencode",
+      "language": "spinal",
+      "reasoning_effort": "high",
+      "plan_first": true,
+      "results": {
+        "nettle-sha256": {
+          "status": "passed",
+          "reference_cycles": 13876,
+          "cfu_cycles": 3608,
+          "num_cells": 21071,
+          "usage": {
+            "input_tokens": 5316367,
+            "cached_input_tokens": 5116844,
+            "output_tokens": 48401
+          }
+        },
+        "tarfind": {
+          "status": "passed",
+          "reference_cycles": 5676,
+          "cfu_cycles": 1376,
+          "num_cells": 9233,
+          "usage": {
+            "input_tokens": 5936637,
+            "cached_input_tokens": 5733440,
+            "output_tokens": 46991
+          }
+        },
+        "wikisort": {
+          "status": "passed",
+          "reference_cycles": 2011625,
+          "cfu_cycles": 745155,
+          "num_cells": 4461,
+          "usage": {
+            "input_tokens": 4767551,
+            "cached_input_tokens": 4663296,
+            "output_tokens": 34199
+          }
+        },
+        "xgboost": {
+          "status": "passed",
+          "reference_cycles": 11243354,
+          "cfu_cycles": 6895405,
+          "num_cells": 11859,
+          "usage": {
+            "input_tokens": 13072477,
+            "cached_input_tokens": 12530032,
+            "output_tokens": 91165
+          }
+        },
+        "picojpeg": {
+          "status": "passed",
+          "reference_cycles": 2348865,
+          "cfu_cycles": 1471771,
+          "num_cells": 54394,
+          "usage": {
+            "input_tokens": 4636224,
+            "cached_input_tokens": 4529528,
+            "output_tokens": 32553
+          }
+        }
+      }
     }
   ]
 }
