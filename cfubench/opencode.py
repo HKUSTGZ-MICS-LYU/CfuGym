@@ -18,6 +18,8 @@ DOCKER_ENV_KEYS = (
 )
 
 PLAN_TIMEOUT_SECONDS = 600
+DEFAULT_MAX_CONTINUATIONS = 2
+MIN_CONTINUATION_SECONDS = 30.0
 PLAN_PHASE_PREFIX = (
     "PLAN PHASE ONLY. Do not edit workspace files, run build/submit commands, "
     "or seal the submission yet. Inspect and Analyze the workload, baseline/"
@@ -36,6 +38,21 @@ BUILD_PHASE_PROMPT = (
     "once a valid candidate is ready. Do not leave an unsealed candidate when "
     "the budget or timeout is near."
 )
+STOP_NUDGE_PROMPT = (
+    "You exited without sealing a valid submission via `bench submit`. "
+    "The workspace cannot be auto-sealed yet: {reason}. "
+    "Inspect the workspace, complete both hardware and workload changes within "
+    "the allowed editable files, run `bench check` (and public `selftest` if "
+    "time allows), and call `bench submit` before exiting. Do not hard-code "
+    "expected results or weaken verification."
+)
+
+
+def format_stop_nudge(reason=None):
+    detail = str(reason or "").strip()
+    if not detail:
+        detail = "workspace validation failed"
+    return STOP_NUDGE_PROMPT.format(reason=detail)
 
 
 def _inspect_events(path, start, end):
@@ -256,29 +273,40 @@ def docker_sandbox(root, binary, *, image, container_name, network=False, config
 
 def solve(root, instruction, *, binary, model, timeout, network, config,
           control_socket=None, client_path=None, platform_repo=None, image=None,
-          plan_first=False, deadline=None, llm_socket=None, network_mode=None):
-    container_name = None
+          plan_first=False, deadline=None, llm_socket=None, network_mode=None,
+          max_continuations=0, stop_requested=None, check_ready=None,
+          min_continuation_seconds=MIN_CONTINUATION_SECONDS):
+    if (isinstance(max_continuations, bool)
+            or not isinstance(max_continuations, int)
+            or max_continuations < 0):
+        raise ValueError('max_continuations must be a non-negative integer')
+    if (isinstance(min_continuation_seconds, bool)
+            or not isinstance(min_continuation_seconds, (int, float))
+            or min_continuation_seconds < 0):
+        raise ValueError('min_continuation_seconds must be non-negative')
     docker_cli = bool(image)
     if llm_socket is not None and not docker_cli:
         raise ValueError('closed-network LLM proxy requires a Docker --image sandbox')
     resolved_network_mode = network_mode or ('host' if network else 'none')
+    persist_home = bool(plan_first or max_continuations > 0)
+
     def make_base_argv(*, plan_phase=False):
-        nonlocal container_name
         control = None if plan_phase else control_socket
         client = None if plan_phase else client_path
+        turn_container = None
         if docker_cli:
             # Each phase gets its own one-shot container so --rm cleanup cannot
             # race with the next phase's container name.
-            container_name = f'cfubench-{Path(root).name}-{uuid4().hex[:8]}'
+            turn_container = f'cfubench-{Path(root).name}-{uuid4().hex[:8]}'
             command = docker_sandbox(
-                root, binary, image=image, container_name=container_name,
+                root, binary, image=image, container_name=turn_container,
                 network=network, config=config, control_socket=control,
                 read_only_work=plan_phase,
                 llm_socket=llm_socket,
             )
         else:
             home = None
-            if plan_first:
+            if persist_home:
                 home = root / 'home'
                 home.mkdir(mode=0o700, parents=True, exist_ok=True)
             command = sandbox(
@@ -286,8 +314,10 @@ def solve(root, instruction, *, binary, model, timeout, network, config,
                 control_socket=control, client_path=client,
                 platform_repo=platform_repo, home=home, read_only=plan_phase,
             )
-        return command + ['run', '--standalone', '--format', 'json', '--auto',
-                          '--model', model]
+        return (
+            command + ['run', '--standalone', '--format', 'json', '--auto', '--model', model],
+            turn_container,
+        )
 
     start = time.monotonic()
     if deadline is None:
@@ -296,116 +326,144 @@ def solve(root, instruction, *, binary, model, timeout, network, config,
     code = None
     plan_meta = {}
     session_id = None
+    plan_session_id = None
+    continuation_count = 0
+    continuation_stop_reason = None
+
     # Never inherit credentials, developer configuration, or the host's OpenCode server.
     with (root / 'events.jsonl').open('xb') as output, (root / 'stderr.log').open('xb') as err:
-        try:
-            env = _docker_env() if docker_cli else {'LANG': 'C.UTF-8'}
-            events_path = root / 'events.jsonl'
-            if plan_first:
-                plan_start = time.monotonic()
-                plan_limit = None if deadline is None else min(
-                    PLAN_TIMEOUT_SECONDS, max(0.0, deadline - plan_start)
+        env = _docker_env() if docker_cli else {'LANG': 'C.UTF-8'}
+        events_path = root / 'events.jsonl'
+
+        def _run_turn(argv, *, turn_timeout, turn_container):
+            turn_start_offset = events_path.stat().st_size
+            turn_code = None
+            turn_status = 'agent_error'
+            turn_sid = None
+            try:
+                if turn_timeout is not None and turn_timeout <= 0:
+                    return 'timeout', None, None
+                proc = subprocess.run(
+                    argv, stdin=subprocess.DEVNULL, stdout=output, stderr=err,
+                    timeout=turn_timeout, env=env,
                 )
-                plan_exit = None
-                if plan_limit is not None and plan_limit <= 0:
-                    status = 'timeout'
-                else:
-                    plan_argv = make_base_argv(plan_phase=True) + [
-                        '--agent', 'plan', PLAN_PHASE_PREFIX + instruction,
-                    ]
-                    try:
-                        proc = subprocess.run(
-                            plan_argv, stdin=subprocess.DEVNULL, stdout=output, stderr=err,
-                            timeout=plan_limit, env=env,
-                        )
-                        plan_exit = proc.returncode
-                        code = plan_exit
-                    except subprocess.TimeoutExpired:
-                        status = 'timeout'
-                    output.flush()
-                    err.flush()
-                    plan_meta['elapsed_ms'] = round(1000 * (time.monotonic() - plan_start))
-                    plan_meta['exit_code'] = plan_exit
-                    plan_end = events_path.stat().st_size
-                    if status != 'timeout':
-                        sid, error_seen, oversized = _inspect_events(
-                            events_path, 0, plan_end
-                        )
-                        if oversized:
-                            status = 'oversized_event'
-                        elif error_seen or plan_exit != 0:
-                            status = 'agent_error'
-                        elif sid is None:
-                            status = 'agent_error'
-                        else:
-                            session_id = sid
-                            status = 'completed'
-                    plan_meta['status'] = status
-                if status != 'completed':
-                    plan_meta.setdefault('status', status)
-                    plan_meta.setdefault('exit_code', plan_exit)
-                    plan_meta.setdefault('elapsed_ms', round(
-                        1000 * (time.monotonic() - plan_start)))
-                else:
-                    remaining = None if deadline is None else max(
-                        0.0, deadline - time.monotonic())
-                    if remaining is not None and remaining <= 0:
-                        status = 'timeout'
-                        code = None
-                    else:
-                        code = None
-                        build_argv = make_base_argv(plan_phase=False) + [
-                            '--agent', 'build', '--session', session_id,
-                            BUILD_PHASE_PROMPT,
-                        ]
-                        try:
-                            proc = subprocess.run(
-                                build_argv, stdin=subprocess.DEVNULL, stdout=output,
-                                stderr=err, timeout=remaining, env=env,
-                            )
-                            code = proc.returncode
-                            if code == 0:
-                                status = 'completed'
-                            else:
-                                status = 'agent_error'
-                        except subprocess.TimeoutExpired:
-                            status = 'timeout'
-                        output.flush()
-                        err.flush()
-                        if status == 'completed':
-                            _sid, error_seen, oversized = _inspect_events(
-                                events_path, plan_end, None
-                            )
-                            if oversized:
-                                status = 'oversized_event'
-                            elif error_seen:
-                                status = 'agent_error'
+                turn_code = proc.returncode
+                turn_status = 'completed' if turn_code == 0 else 'agent_error'
+            except subprocess.TimeoutExpired:
+                turn_status = 'timeout'
+            finally:
+                if turn_container and turn_code is None:
+                    _docker_remove(turn_container)
+                output.flush()
+                err.flush()
+            if turn_status == 'completed':
+                sid, error_seen, oversized = _inspect_events(events_path, turn_start_offset, None)
+                turn_sid = sid
+                if oversized:
+                    turn_status = 'oversized_event'
+                elif error_seen:
+                    turn_status = 'agent_error'
+            elif turn_status != 'timeout':
+                sid, _error_seen, _oversized = _inspect_events(events_path, turn_start_offset, None)
+                turn_sid = sid
+            return turn_status, turn_code, turn_sid
+
+        if plan_first:
+            plan_start = time.monotonic()
+            plan_limit = None if deadline is None else min(
+                PLAN_TIMEOUT_SECONDS, max(0.0, deadline - plan_start)
+            )
+            plan_exit = None
+            if plan_limit is not None and plan_limit <= 0:
+                status = 'timeout'
             else:
-                argv = make_base_argv() + [instruction]
-                remaining = None if deadline is None else deadline - time.monotonic()
+                plan_base, turn_container = make_base_argv(plan_phase=True)
+                plan_argv = plan_base + ['--agent', 'plan', PLAN_PHASE_PREFIX + instruction]
+                status, plan_exit, plan_sid = _run_turn(
+                    plan_argv, turn_timeout=plan_limit, turn_container=turn_container,
+                )
+                code = plan_exit
+                if status == 'completed':
+                    if plan_sid is None:
+                        status = 'agent_error'
+                    else:
+                        session_id = plan_sid
+                        plan_session_id = plan_sid
+            plan_meta['status'] = status
+            plan_meta['exit_code'] = plan_exit
+            plan_meta['elapsed_ms'] = round(1000 * (time.monotonic() - plan_start))
+            if status == 'completed':
+                remaining = None if deadline is None else max(0.0, deadline - time.monotonic())
                 if remaining is not None and remaining <= 0:
                     status = 'timeout'
+                    code = None
                 else:
-                    proc = subprocess.run(
-                        argv, stdin=subprocess.DEVNULL, stdout=output, stderr=err,
-                        timeout=remaining if remaining is not None else timeout,
-                        env=env,
+                    build_base, turn_container = make_base_argv(plan_phase=False)
+                    build_argv = build_base + [
+                        '--agent', 'build', '--session', session_id, BUILD_PHASE_PROMPT,
+                    ]
+                    status, code, build_sid = _run_turn(
+                        build_argv, turn_timeout=remaining, turn_container=turn_container,
                     )
-                    code = proc.returncode
-                    if code == 0:
-                        status = 'completed'
-        except subprocess.TimeoutExpired:
-            status = 'timeout'
-        finally:
-            if container_name and code is None:
-                _docker_remove(container_name)
-    # Some clients emit provider errors in JSON while exiting successfully.
-    if status == 'completed':
-        _sid, error_seen, oversized = _inspect_events(root / 'events.jsonl', 0, None)
-        if oversized:
-            status = 'oversized_event'
-        elif error_seen:
-            status = 'agent_error'
+                    if build_sid is not None:
+                        session_id = build_sid
+        else:
+            remaining = None if deadline is None else deadline - time.monotonic()
+            if remaining is not None and remaining <= 0:
+                status = 'timeout'
+            else:
+                base_argv, turn_container = make_base_argv(plan_phase=False)
+                argv = base_argv + [instruction]
+                status, code, first_sid = _run_turn(
+                    argv,
+                    turn_timeout=remaining if remaining is not None else timeout,
+                    turn_container=turn_container,
+                )
+                if first_sid is not None:
+                    session_id = first_sid
+
+        if status == 'completed' and max_continuations > 0 and control_socket is not None:
+            while True:
+                if (root / 'submission.json').exists():
+                    continuation_stop_reason = 'submitted'
+                    break
+                if check_ready is not None:
+                    ready, reason = check_ready()
+                    if ready:
+                        continuation_stop_reason = 'workspace_valid'
+                        break
+                else:
+                    reason = 'no submission.json was sealed via `bench submit`'
+                if continuation_count >= max_continuations:
+                    continuation_stop_reason = 'max_continuations'
+                    break
+                if callable(stop_requested) and stop_requested():
+                    continuation_stop_reason = 'budget_exhausted'
+                    break
+                if not session_id:
+                    continuation_stop_reason = 'no_session_id'
+                    break
+                remaining = None if deadline is None else deadline - time.monotonic()
+                if remaining is not None and remaining < min_continuation_seconds:
+                    continuation_stop_reason = 'insufficient_time'
+                    break
+                continuation_count += 1
+                cont_base, turn_container = make_base_argv(plan_phase=False)
+                cont_argv = list(cont_base)
+                if plan_first:
+                    cont_argv += ['--agent', 'build']
+                cont_argv += ['--session', session_id, format_stop_nudge(reason)]
+                status, code, cont_sid = _run_turn(
+                    cont_argv,
+                    turn_timeout=remaining if remaining is not None else timeout,
+                    turn_container=turn_container,
+                )
+                if cont_sid is not None:
+                    session_id = cont_sid
+                if status != 'completed':
+                    continuation_stop_reason = 'timeout' if status == 'timeout' else 'error'
+                    break
+
     web_tools = _web_tools_used(root / 'events.jsonl')
     taint_reasons = []
     if resolved_network_mode == 'host':
@@ -417,14 +475,18 @@ def solve(root, instruction, *, binary, model, timeout, network, config,
               'network_mode': resolved_network_mode,
               'web_tools_used': web_tools,
               'taint_reasons': taint_reasons,
-              'tainted': bool(taint_reasons)}
+              'tainted': bool(taint_reasons),
+              'continuation_count': continuation_count,
+              'continuation_stop_reason': continuation_stop_reason}
+    if session_id is not None:
+        record['session_id'] = session_id
     if plan_first:
         record['plan_first'] = True
         record['plan_status'] = plan_meta.get('status')
         record['plan_exit_code'] = plan_meta.get('exit_code')
         record['plan_elapsed_ms'] = plan_meta.get('elapsed_ms')
-        if session_id is not None:
-            record['plan_session_id'] = session_id
+        if plan_session_id is not None:
+            record['plan_session_id'] = plan_session_id
     runs.publish(root / 'agent.json', record)
     if status != 'completed':
         raise ValueError(f'OpenCode {status}; inspect private logs in {root}')

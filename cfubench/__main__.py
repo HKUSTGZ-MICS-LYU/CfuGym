@@ -245,6 +245,12 @@ def run_with_proxy(root: Path, instruction: str, args, cfg: dict, control=None,
             config_path = root / 'opencode-proxy.json'
             _write_private_json(config_path, llm_config.opencode_config(
                 port=port, model=cfg['model'], token=token))
+            exhausted_event = getattr(proxy, 'exhausted_event', None)
+            stop_requested = (
+                exhausted_event.is_set
+                if exhausted_event is not None
+                else (lambda: bool(proxy.snapshot_usage().budget_exhausted))
+            )
             try:
                 opencode.solve(root, instruction, binary=args.opencode_bin,
                                model='cfubench/target', timeout=args.timeout,
@@ -255,7 +261,10 @@ def run_with_proxy(root: Path, instruction: str, args, cfg: dict, control=None,
                                plan_first=bool(getattr(args, 'plan_first', False)),
                                deadline=deadline,
                                llm_socket=llm_socket,
-                               network_mode='host' if args.allow_network else 'proxy_only')
+                               network_mode='host' if args.allow_network else 'proxy_only',
+                               max_continuations=opencode.DEFAULT_MAX_CONTINUATIONS,
+                               stop_requested=stop_requested,
+                               check_ready=control.preview_ready if control else None)
             except Exception as exc:
                 usage = proxy.snapshot_usage()
                 if usage.budget_exhausted:
@@ -286,7 +295,9 @@ def run_managed(root: Path, instruction: str, args, cfg=None, platform_repo=None
                            control_socket=control.socket_path, client_path=control.client_path,
                            platform_repo=platform_repo, image=image,
                            plan_first=bool(getattr(args, 'plan_first', False)),
-                           network_mode='host' if args.allow_network else 'none')
+                           network_mode='host' if args.allow_network else 'none',
+                           max_continuations=opencode.DEFAULT_MAX_CONTINUATIONS,
+                           check_ready=control.preview_ready)
 
 
 def _grade_environment_values(args):

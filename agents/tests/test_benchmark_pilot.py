@@ -312,10 +312,24 @@ class PilotTest(unittest.TestCase):
             'Both the hardware design and the workload source must change',
             'Do not leave an unsealed candidate',
             'A sealed submission is required for scoring',
+            'ONLY ONE official submission',
+            'strong PPA design',
             'Use /scratch for scratch files',
             'public verifier stub',
         ):
             self.assertIn(phrase, text)
+        self.assertNotIn('multi-round evaluation', text)
+        round1 = task.instruction(
+            ['design/AgentCfuVerilog.v', 'src/crc_32.c'],
+            scratch='/scratch', round_number=1, max_rounds=3,
+        )
+        self.assertIn('round 1 of 3 (2 submission round(s) remain after this round', round1)
+        self.assertNotIn('ONLY ONE official submission', round1)
+        round3 = task.instruction(
+            ['design/AgentCfuVerilog.v', 'src/crc_32.c'],
+            scratch='/scratch', round_number=3, max_rounds=3,
+        )
+        self.assertIn('FINAL round of a multi-round evaluation: round 3 of 3 (0 submission rounds remain', round3)
         self.assertIn('Inspect and Analyze the workload', opencode.PLAN_PHASE_PREFIX)
         self.assertIn('both hardware and workload changes', opencode.BUILD_PHASE_PROMPT)
 
@@ -507,3 +521,271 @@ echo '{"type":"finish"}'
                 result = grading.evaluate({})
                 self.assertEqual(step.called, reason != 'result_mismatch')
                 self.assertEqual(result['status'] == 'passed', reason == 'passed')
+
+
+class ContinuationNudgeTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.base = Path(self.temp.name)
+        self.runs_patch = mock.patch.object(runs, 'RUNS', self.base / 'runs')
+        self.runs_patch.start()
+
+    def tearDown(self):
+        self.runs_patch.stop()
+        self.temp.cleanup()
+
+    def _dummy_sock(self):
+        path = self.base / 'control.sock'
+        path.write_text('')
+        return path
+
+    def test_no_continuation_when_already_submitted(self):
+        root = self.base / 'submitted'
+        root.mkdir()
+        calls = []
+
+        def fake_run(argv, **kwargs):
+            calls.append(argv)
+            kwargs['stdout'].write(b'{"type":"step_start","sessionID":"ses_done"}\n')
+            (root / 'submission.json').write_text('{"receipt":{},"sources":{}}\n')
+            return SimpleNamespace(returncode=0)
+
+        check_ready = mock.Mock(return_value=(False, 'should not run'))
+        with mock.patch.object(opencode, 'sandbox', return_value=['fake']) as sandbox, \
+             mock.patch.object(opencode.subprocess, 'run', side_effect=fake_run):
+            opencode.solve(
+                root, 'TASK', binary='fake', model='local/fake', timeout=120,
+                network=False, config=None, control_socket=self._dummy_sock(),
+                max_continuations=2, check_ready=check_ready,
+            )
+        self.assertEqual(len(calls), 1)
+        check_ready.assert_not_called()
+        self.assertEqual(sandbox.call_args.kwargs['home'], root / 'home')
+        agent = json.loads((root / 'agent.json').read_text())
+        self.assertEqual(agent['continuation_count'], 0)
+        self.assertEqual(agent['continuation_stop_reason'], 'submitted')
+        self.assertEqual(agent['session_id'], 'ses_done')
+
+    def test_no_continuation_when_preview_ready_passes(self):
+        root = self.base / 'ready'
+        root.mkdir()
+        calls = []
+
+        def fake_run(argv, **kwargs):
+            calls.append(argv)
+            kwargs['stdout'].write(b'{"type":"step_start","sessionID":"ses_ready"}\n')
+            return SimpleNamespace(returncode=0)
+
+        with mock.patch.object(opencode, 'sandbox', return_value=['fake']), \
+             mock.patch.object(opencode.subprocess, 'run', side_effect=fake_run):
+            opencode.solve(
+                root, 'TASK', binary='fake', model='local/fake', timeout=120,
+                network=False, config=None, control_socket=self._dummy_sock(),
+                max_continuations=2, check_ready=lambda: (True, None),
+            )
+        self.assertEqual(len(calls), 1)
+        agent = json.loads((root / 'agent.json').read_text())
+        self.assertEqual(agent['continuation_count'], 0)
+        self.assertEqual(agent['continuation_stop_reason'], 'workspace_valid')
+
+    def test_nudge_retries_with_reason_and_stops_after_submit(self):
+        root = self.base / 'nudge-submit'
+        root.mkdir()
+        calls = []
+
+        def fake_run(argv, **kwargs):
+            calls.append(argv)
+            kwargs['stdout'].write(b'{"type":"step_start","sessionID":"ses_retry"}\n')
+            if len(calls) == 2:
+                (root / 'submission.json').write_text('{"receipt":{},"sources":{}}\n')
+            return SimpleNamespace(returncode=0)
+
+        with mock.patch.object(opencode, 'sandbox', return_value=['fake']), \
+             mock.patch.object(opencode.subprocess, 'run', side_effect=fake_run):
+            opencode.solve(
+                root, 'TASK', binary='fake', model='local/fake', timeout=120,
+                network=False, config=None, control_socket=self._dummy_sock(),
+                max_continuations=2,
+                check_ready=lambda: (False, 'co-design requires both hardware and workload changes'),
+            )
+        self.assertEqual(len(calls), 2)
+        second = calls[1]
+        self.assertEqual(second[second.index('--session') + 1], 'ses_retry')
+        self.assertNotIn('--agent', second)
+        self.assertIn('co-design requires both hardware and workload changes', second[-1])
+        self.assertIn('bench submit', second[-1])
+        agent = json.loads((root / 'agent.json').read_text())
+        self.assertEqual(agent['status'], 'completed')
+        self.assertEqual(agent['continuation_count'], 1)
+        self.assertEqual(agent['continuation_stop_reason'], 'submitted')
+
+    def test_nudge_stops_at_max_continuations(self):
+        root = self.base / 'max-cont'
+        root.mkdir()
+        calls = []
+
+        def fake_run(argv, **kwargs):
+            calls.append(argv)
+            kwargs['stdout'].write(b'{"type":"step_start","sessionID":"ses_loop"}\n')
+            return SimpleNamespace(returncode=0)
+
+        with mock.patch.object(opencode, 'sandbox', return_value=['fake']), \
+             mock.patch.object(opencode.subprocess, 'run', side_effect=fake_run):
+            opencode.solve(
+                root, 'TASK', binary='fake', model='local/fake', timeout=120,
+                network=False, config=None, control_socket=self._dummy_sock(),
+                max_continuations=2,
+                check_ready=lambda: (False, 'co-design requires both hardware and workload changes'),
+            )
+        self.assertEqual(len(calls), 3)
+        agent = json.loads((root / 'agent.json').read_text())
+        self.assertEqual(agent['status'], 'completed')
+        self.assertEqual(agent['continuation_count'], 2)
+        self.assertEqual(agent['continuation_stop_reason'], 'max_continuations')
+
+    def test_nudge_gates_budget_time_session_and_control_socket(self):
+        cases = (
+            ('budget_exhausted', {'stop_requested': lambda: True, 'timeout': 120}, True, True),
+            ('insufficient_time', {'timeout': 10, 'min_continuation_seconds': 30.0}, True, True),
+            ('no_session_id', {'timeout': 120}, False, True),
+            (None, {'timeout': 120}, True, False),
+        )
+        for expected_reason, extra_kwargs, emit_sid, with_control in cases:
+            with self.subTest(expected_reason=expected_reason):
+                root = self.base / f'gate-{expected_reason or "no-control"}'
+                root.mkdir()
+                calls = []
+
+                def fake_run(argv, **kwargs):
+                    calls.append(argv)
+                    if emit_sid:
+                        kwargs['stdout'].write(b'{"type":"step_start","sessionID":"ses_gate"}\n')
+                    else:
+                        kwargs['stdout'].write(b'{"type":"finish"}\n')
+                    return SimpleNamespace(returncode=0)
+
+                with mock.patch.object(opencode, 'sandbox', return_value=['fake']), \
+                     mock.patch.object(opencode.subprocess, 'run', side_effect=fake_run):
+                    opencode.solve(
+                        root, 'TASK', binary='fake', model='local/fake',
+                        network=False, config=None,
+                        control_socket=self._dummy_sock() if with_control else None,
+                        max_continuations=2,
+                        check_ready=lambda: (False, 'missing workload edit'),
+                        **extra_kwargs,
+                    )
+                self.assertEqual(len(calls), 1)
+                agent = json.loads((root / 'agent.json').read_text())
+                self.assertEqual(agent['continuation_count'], 0)
+                self.assertEqual(agent['continuation_stop_reason'], expected_reason)
+
+    def test_plan_first_build_continuation_keeps_build_agent_and_session(self):
+        root = self.base / 'plan-cont'
+        root.mkdir()
+        calls = []
+        ready_state = {'ready': False}
+
+        def fake_run(argv, **kwargs):
+            calls.append(argv)
+            if len(calls) == 1:
+                kwargs['stdout'].write(b'{"type":"step_start","sessionID":"ses_plan"}\n')
+            elif len(calls) == 2:
+                kwargs['stdout'].write(b'{"type":"finish"}\n')
+            else:
+                kwargs['stdout'].write(b'{"type":"step_start","sessionID":"ses_plan"}\n')
+                ready_state['ready'] = True
+            return SimpleNamespace(returncode=0)
+
+        with mock.patch.object(opencode, 'sandbox', return_value=['fake']), \
+             mock.patch.object(opencode.subprocess, 'run', side_effect=fake_run):
+            opencode.solve(
+                root, 'TASK', binary='fake', model='local/fake', timeout=120,
+                network=False, config=None, control_socket=self._dummy_sock(),
+                plan_first=True, max_continuations=2,
+                check_ready=lambda: (ready_state['ready'], 'missing workload edit'),
+            )
+        self.assertEqual(len(calls), 3)
+        cont_argv = calls[2]
+        self.assertEqual(cont_argv[cont_argv.index('--agent') + 1], 'build')
+        self.assertEqual(cont_argv[cont_argv.index('--session') + 1], 'ses_plan')
+        self.assertIn('missing workload edit', cont_argv[-1])
+        agent = json.loads((root / 'agent.json').read_text())
+        self.assertEqual(agent['continuation_count'], 1)
+        self.assertEqual(agent['continuation_stop_reason'], 'workspace_valid')
+        self.assertEqual(agent['plan_session_id'], 'ses_plan')
+        self.assertEqual(agent['session_id'], 'ses_plan')
+
+    def test_continuation_failure_and_timeout_stop_and_clean_container(self):
+        for mode in ('nonzero', 'json_error', 'timeout'):
+            with self.subTest(mode=mode):
+                root = self.base / f'fail-{mode}'
+                root.mkdir()
+                calls = []
+
+                def fake_run(argv, **kwargs):
+                    calls.append(argv)
+                    if len(calls) == 1:
+                        kwargs['stdout'].write(b'{"type":"step_start","sessionID":"ses_fail"}\n')
+                        return SimpleNamespace(returncode=0)
+                    if mode == 'timeout':
+                        raise opencode.subprocess.TimeoutExpired(argv, 1)
+                    if mode == 'json_error':
+                        kwargs['stdout'].write(b'{"type":"error","sessionID":"ses_fail"}\n')
+                        return SimpleNamespace(returncode=0)
+                    return SimpleNamespace(returncode=7)
+
+                expected_status = 'timeout' if mode == 'timeout' else 'agent_error'
+                expected_reason = 'timeout' if mode == 'timeout' else 'error'
+                with mock.patch.object(opencode, 'docker_sandbox', return_value=['docker-run']), \
+                     mock.patch.object(opencode, '_docker_remove') as remove, \
+                     mock.patch.object(opencode.subprocess, 'run', side_effect=fake_run), \
+                     self.assertRaisesRegex(ValueError, expected_status):
+                    opencode.solve(
+                        root, 'TASK', binary='fake', model='local/fake', timeout=120,
+                        network=False, config=None, image='img',
+                        control_socket=self._dummy_sock(),
+                        max_continuations=2,
+                        check_ready=lambda: (False, 'missing workload edit'),
+                    )
+                self.assertEqual(len(calls), 2)
+                if mode == 'timeout':
+                    remove.assert_called_once()
+                else:
+                    remove.assert_not_called()
+                agent = json.loads((root / 'agent.json').read_text())
+                self.assertEqual(agent['status'], expected_status)
+                self.assertEqual(agent['continuation_count'], 1)
+                self.assertEqual(agent['continuation_stop_reason'], expected_reason)
+
+    def test_run_managed_wires_preview_ready_and_recovers_missing_workload_edit(self):
+        task = embench.Task('crc32', 'verilog', 'yosys')
+        root, instruction = runs.prepare(task, 'managed-nudge', recipe={'name': 'opencode'})
+        calls = []
+
+        def fake_run(argv, **kwargs):
+            calls.append(argv)
+            kwargs['stdout'].write(b'{"type":"step_start","sessionID":"ses_managed"}\n')
+            if len(calls) == 1:
+                hw = root / 'work/design/AgentCfuVerilog.v'
+                hw.write_text(hw.read_text() + '\n// probe edit\n')
+            else:
+                sw = root / 'work/src/crc_32.c'
+                sw.write_text(sw.read_text() + '\n/* cfu call */\n')
+            return SimpleNamespace(returncode=0)
+
+        args = SimpleNamespace(
+            opencode_bin='fake', model='local/fake', timeout=120, config=None,
+            allow_network=False, plan_first=False,
+        )
+        with mock.patch.object(opencode, 'sandbox', return_value=['fake']), \
+             mock.patch.object(opencode.subprocess, 'run', side_effect=fake_run):
+            cli.run_managed(root, instruction, args)
+        self.assertEqual(len(calls), 2)
+        self.assertIn('co-design requires both hardware and workload changes', calls[1][-1])
+        agent = json.loads((root / 'agent.json').read_text())
+        self.assertEqual(agent['status'], 'completed')
+        self.assertEqual(agent['continuation_count'], 1)
+        self.assertEqual(agent['continuation_stop_reason'], 'workspace_valid')
+        receipt = runs.seal(root)
+        self.assertTrue((root / 'submission.json').exists())
+        self.assertTrue(receipt['candidate_digest'].startswith('sha256:'))

@@ -4,6 +4,8 @@
 
 For the implemented OpenCode adapter and its explicit local grading step, see the [pilot guide](pilot.md). The generic recipes in this document are design targets.
 
+The concrete staged plan for adding Claude Code, Codex and DSH headless adapters is [10 · More agents plan](10-more-agents-plan.md).
+
 ## Minimal interface
 
 An agent needs **an instruction, a working directory and a completion signal**. It can read, edit, build, test and explore alternatives in `/work`, with temporary files in `/scratch`. The platform does not interpret conversation history, parse a final summary as a diff or mandate a tool sequence. Public checks, submission and grading have separate owners.

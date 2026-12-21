@@ -113,11 +113,14 @@ def task_record(task, originals, references, platform=None):
     return record
 
 
-def prepare(task, run_id, *, extra='', recipe=None, platform=None, scratch='/tmp', self_test=None):
+def prepare(task, run_id, *, extra='', recipe=None, platform=None, scratch='/tmp', self_test=None,
+            round_number=None, max_rounds=None):
     originals, references = task.sources()
     record = task_record(task, originals, references, platform)
-    instruction = task.instruction(originals, scratch=scratch, self_test=self_test) + (
-        '\n\n' + extra if extra else '')
+    instruction = task.instruction(
+        originals, scratch=scratch, self_test=self_test,
+        round_number=round_number, max_rounds=max_rounds,
+    ) + ('\n\n' + extra if extra else '')
     root = run_dir(run_id)
     root.mkdir(parents=True, mode=0o700)
     publish(root / 'task.json', record)

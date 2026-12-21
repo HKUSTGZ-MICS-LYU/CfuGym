@@ -51,8 +51,20 @@ class ControlBroker:
 
     def _clean(self, text):
         value = source_visibility.mask_file_view(str(text), 'broker.txt')
+        value = value.replace(str(self.root), '<run>')
         value = re.sub(r'agents/generated/runs/[A-Za-z0-9_-]+/workspace/', '', value)
         return value[:4000]
+
+    def preview_ready(self):
+        """Return (ready, sanitized_reason) for auto-seal without mutating state."""
+        with self._lock:
+            if self.sealed is not None or (self.root / 'submission.json').exists():
+                return True, None
+            try:
+                runs.preview(self.root)
+            except (ValueError, OSError) as exc:
+                return False, self._clean(exc)
+            return True, None
 
     def _sealed_response(self):
         return {'ok': True, 'status': 'sealed', 'exit_code': 0,

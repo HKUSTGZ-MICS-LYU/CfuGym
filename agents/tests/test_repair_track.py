@@ -111,6 +111,8 @@ class RepairTrackTest(unittest.TestCase):
         self.assertEqual(result["status"], "passed")
         self.assertEqual(result["selected_round"], 2)
         self.assertEqual(len(seen), 2)
+        self.assertIn("round 1 of 2 (1 submission round(s) remain after this round", seen[0][1])
+        self.assertIn("FINAL round of a multi-round evaluation: round 2 of 2 (0 submission rounds remain", seen[1][1])
         self.assertIn("REPAIR/OPTIMIZE TRACK FEEDBACK", seen[1][1])
         self.assertIn("speedup_x100", seen[1][1])
         # Round two starts with round one's candidate, not a fresh public tree.

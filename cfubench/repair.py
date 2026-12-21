@@ -433,6 +433,7 @@ def dispatch(args, *, run_agent) -> dict:
                 root, instruction = runs.prepare(
                     task, round_id, extra=extra, recipe=round_recipe,
                     platform=platform_info, scratch="/scratch", self_test=self_test,
+                    round_number=round_number, max_rounds=args.max_rounds,
                 )
             except (OSError, ValueError, RuntimeError, KeyError):
                 record["status"] = "infra_error"

@@ -120,8 +120,66 @@ class Task:
         private['include/cfu_intrinsics.h'] = (ROOT / TEMPLATE).read_text()
         return private, headers
 
-    def instruction(self, paths, *, scratch='/tmp', self_test=None):
+    def instruction(self, paths, *, scratch='/tmp', self_test=None,
+                    round_number=None, max_rounds=None):
+        if (round_number is None) != (max_rounds is None):
+            raise ValueError('round_number and max_rounds must be provided together')
+        if round_number is not None:
+            if (isinstance(round_number, bool) or isinstance(max_rounds, bool)
+                    or not isinstance(round_number, int) or not isinstance(max_rounds, int)
+                    or max_rounds < 1 or not 1 <= round_number <= max_rounds):
+                raise ValueError('expected 1 <= round_number <= max_rounds')
         editable = ', '.join(sorted(paths))
+        if max_rounds is not None and max_rounds > 1:
+            remaining_after = max_rounds - round_number
+            remaining_total = remaining_after + 1
+            if remaining_after > 0:
+                submission_policy = (
+                    f'- A sealed submission is required for scoring. This is a multi-round '
+                    f'evaluation: round {round_number} of {max_rounds} ({remaining_after} '
+                    f'submission round(s) remain after this round; {remaining_total} total '
+                    'including this one). Use `bench submit` to seal a clean, verified candidate '
+                    'for this round to receive bounded host-judge feedback and improve PPA in '
+                    'later rounds. Do not leave an unsealed candidate when the budget or timeout '
+                    'is near. A normal exit also seals the current files if you did not submit '
+                    'explicitly; no Git commit or report is required.\n\n'
+                )
+                workflow_step4 = (
+                    '4. Validate this round\'s candidate with public checks and seal it with '
+                    '`bench submit` before the round budget ends, leaving remaining rounds for '
+                    'feedback-guided repair or further PPA optimization.'
+                )
+            else:
+                submission_policy = (
+                    f'- A sealed submission is required for scoring. This is the FINAL round of a '
+                    f'multi-round evaluation: round {round_number} of {max_rounds} (0 submission '
+                    'rounds remain after this round). Use `bench submit` to seal your best '
+                    'verified, highest-PPA candidate before the budget or timeout ends. Do not '
+                    'leave an unsealed candidate when the budget or timeout is near. A normal '
+                    'exit also seals the current files if you did not submit explicitly; no Git '
+                    'commit or report is required.\n\n'
+                )
+                workflow_step4 = (
+                    '4. Consolidate and seal your best verified, highest-PPA candidate with '
+                    '`bench submit` before the budget or timeout ends; avoid risky last-minute '
+                    'rewrites.'
+                )
+        else:
+            submission_policy = (
+                '- A sealed submission is required for scoring. This is a single-submit '
+                'evaluation: you have ONLY ONE official submission for this task. Aim for a '
+                'strong PPA design (high cold single-call speedup well above the floor, low cell '
+                'cost within budget, and clean timing) rather than a minimal placeholder CFU. '
+                'Use `bench submit` to seal your final verified answer before the budget or '
+                'timeout ends. Do not leave an unsealed candidate when the budget or timeout is '
+                'near. A normal exit also seals the current files if you did not submit '
+                'explicitly; no Git commit or report is required.\n\n'
+            )
+            workflow_step4 = (
+                '4. Refine within your budget only when measurements show clear PPA headroom '
+                '(keep a working backup in /scratch before major edits), then seal your best '
+                'passing candidate with `bench submit` before the budget or timeout ends.'
+            )
         return (
             f'# Embench {self.name} CFU optimization\n\n'
             f'Goal: design and implement a general RISC-V CFU in {self.hw_lang} and its matching C '
@@ -151,22 +209,18 @@ class Task:
             '- Public `selftest` uses a public verifier stub. Official grading restores the '
             'authoritative verifier and hidden test inputs; passing public selftest is necessary '
             'but not sufficient.\n'
-            + (f'- {self_test.strip()}\n' if self_test else '') +
-            '- A sealed submission is required for scoring. Use `bench submit` to seal your final '
-            'answer, after which you should exit. Do not leave an unsealed candidate when the budget '
-            'or timeout is near; once a valid candidate passes your public checks, submit it promptly '
-            'rather than spending the remaining budget on optional tuning. A normal exit also seals '
-            'the current files if you did not submit explicitly; no Git commit or report is required.\n\n'
+            + (f'- {self_test.strip()}\n' if self_test else '')
+            + submission_policy +
             '## Suggested workflow (not a solution recipe)\n'
             '1. Inspect and Analyze the workload, baseline/profile, CFU interface, and editable files.\n'
-            '2. Design and implement a general datapath and call it from the workload.\n'
+            '2. Target the dominant hot loop directly and design a general, strong-PPA datapath '
+            'and matching C workload.\n'
             '3. Use `bench check`, `selftest --mode sw` for fast compile/link checks, '
             '`selftest --mode unit --test /scratch/dev_tests/<name>.c [--link-workload]` for fast '
             'scalar-vs-CFU unit simulation, `selftest --mode hw [--with-yosys]` for hardware/Yosys '
             'cell estimates, and `selftest --mode full` for the public Embench smoke test; '
             'keep self-tests under /scratch/dev_tests (never submitted or used by official grading).\n'
-            '4. Iterate only on improvements; seal your best passing candidate with `bench submit` '
-            'before the budget or timeout ends.'
+            + workflow_step4
         )
 
 

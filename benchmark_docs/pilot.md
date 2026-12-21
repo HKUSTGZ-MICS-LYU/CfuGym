@@ -4,7 +4,7 @@ Run all commands from the checkout root. The executable interface is `python3 -m
 
 ## Setup
 
-1. Use Python 3.10+ with PyYAML. Inspect `git submodule status --recursive` and preserve any local changes. On a new checkout initialize the required sources:
+1. Create the locked host Python runtime environment with `uv sync --locked` (Python 3.12 by default; creates `.venv` with the LangGraph bridge and Amaranth dependencies). Then activate it with `source .venv/bin/activate` or prefix commands with `uv run`. `uv sync --locked --no-dev` skips only the test dependency. Without `uv`, use Python 3.10+ and install the runtime dependencies from `pyproject.toml`. Inspect `git submodule status --recursive` and preserve any local changes. On a new checkout initialize the required sources:
 
    ```bash
    git submodule update --init -- benchmarks/embench-iot sw ext/SpinalHDL ext/rvls
@@ -13,7 +13,7 @@ Run all commands from the checkout root. The executable interface is `python3 -m
    ```
 
 2. For `run`, install Linux Bubblewrap (`bwrap`) with working user namespaces and a standalone OpenCode executable. The adapter targets the `opencode run --standalone --format json --auto --model ...` interface, tested with v2.5.1. A script pointing to a host-only Node installation is not a standalone executable. Use `--opencode-bin` to select a binary. To use the P2 toolchain sandbox instead, install Docker and build the solver image with `python3 -m cfubench.image_build --tag cfubench/solver:p2`; the Docker CLI must be usable by the current user (or via `sg docker`). If `/var/run/docker.sock` reports permission denied, run the command through `sg docker -c '...'` or a login session whose user is in the `docker` group. `grade --image` also requires Docker and that image; its Zone B worker runs the reference, candidate and Yosys steps in the image, while the host still needs the Python/LangGraph bridge for static admission and judging.
-3. For `check` and `grade`, activate the existing development environment (`conda activate mico_env` here). The bridge imports the legacy verification modules, including LangGraph dependencies, but never runs the solver graph, prompts, LLM calls or repair loop. `check` does not compile or simulate. `grade` needs JDK/sbt, RISC-V GCC, Make, Verilator, Yosys and the [hardware prerequisites](../skills/cfu-designer/references/validation-flow.md). Amaranth needs its Python environment. Vivado requires the matching installation, part and license.
+3. For `check` and `grade`, activate `.venv` (`source .venv/bin/activate` or prefix commands with `uv run`). The bridge imports the legacy verification modules, including LangGraph dependencies, but never runs the solver graph, prompts, LLM calls or repair loop. `check` does not compile or simulate. `grade` needs JDK/sbt, RISC-V GCC, Make, Verilator, Yosys and the [hardware prerequisites](../skills/cfu-designer/references/validation-flow.md); these host toolchains remain separate from the Python environment and are pinned inside the solver/grader image. Amaranth needs its Python environment. Vivado requires the matching installation, part and license.
 
 ## Task set
 

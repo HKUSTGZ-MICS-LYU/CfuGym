@@ -45,6 +45,7 @@ bin/
 *.cf
 *.json
 !leaderboard/results.json
+!leaderboard/vivado-baseline.json
 *.vcd
 *.fst*
 !tester/src/test/resources/*.vhd
@@ -76,3 +77,6 @@ soc.h
 .Xil
 
 paper
+
+# uv
+.venv/

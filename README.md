@@ -19,6 +19,8 @@ The live leaderboard compares reviewed, single-submit results:
 - Reviewed data: [`leaderboard/results.json`](leaderboard/results.json)
 - How results are verified and published: [`leaderboard/README.md`](leaderboard/README.md)
 
+> *Disclaimer:* Current benchmarking is conducted with R=1 (a single run per task) without repeated trials. Results, rankings, and token/cost figures are therefore indicative rather than statistically robust, and may change as additional runs are collected.
+
 ## How it works
 
 1. **Task** — choose one of 19 Embench workloads (Mini-5: `nettle-sha256`, `tarfind`, `wikisort`, `xgboost`, `picojpeg`). The agent may edit only the CFU design, intrinsics header, and workload C files.
@@ -56,7 +58,29 @@ The variable name is determined by the config's `api_key_env` field (for example
 
 ## Quick start
 
-Requirements: Python 3.10+ with PyYAML, Docker, an `opencode` binary, and the Embench/SW submodules. If Docker reports a permission error, prefix commands with `sg docker -c '...'`.
+Requirements: [`uv`](https://docs.astral.sh/uv/), Docker, an `opencode` binary, and the Embench/SW submodules. The host Python runtime environment is pinned in [`pyproject.toml`](pyproject.toml) and [`uv.lock`](uv.lock); the pinned RISC-V/EDA toolchain stays inside [`containers/cfubench/Dockerfile`](containers/cfubench/Dockerfile). If Docker reports a permission error, prefix commands with `sg docker -c '...'`.
+
+### Create the runtime environment with uv
+
+Install `uv` if needed (`curl -LsSf https://astral.sh/uv/install.sh | sh`), then from the repository root:
+
+```bash
+# Creates .venv from uv.lock using the Python version in .python-version (3.12).
+# uv can download that Python automatically when it is missing.
+uv sync --locked
+
+# Activate the environment, then run the benchmark normally.
+source .venv/bin/activate
+python -m cfubench list --preset mini
+```
+
+Alternatively, keep using `uv run` without activating:
+
+```bash
+uv run --locked python -m cfubench list --preset mini
+```
+
+`uv sync --locked --no-dev` skips only the test dependency (`httpx`). Without `uv`, use Python 3.10+ and install the runtime dependencies from `pyproject.toml`. The examples below assume the environment is active.
 
 ```bash
 # List tasks and presets
@@ -64,16 +88,16 @@ python3 -m cfubench list
 python3 -m cfubench list --preset mini
 
 # Run, seal and grade one task (set the API key expected by the config)
-export HKUSTGZ_API_KEY=...
+export DEEPSEEK_API_KEY=...
 python3 -m cfubench run-and-grade \
   --task crc32 --hw-lang spinal \
   --image cfubench/solver:p2 \
-  --llm-config deepseek-flash-1017 \
+  --llm-config deepseek-flash \
   --opencode-bin opencode
 
 # Run the whole Mini-5 preset in parallel
 python3 -m cfubench benchmark --preset mini \
-  --llm-config deepseek-flash-1017 \
+  --llm-config deepseek-flash \
   --opencode-bin opencode --jobs 2
 
 # Optional: verify the reference implementation without an LLM
@@ -125,6 +149,7 @@ selftest --task crc32 --hw-lang spinal --frequency-mhz 100 --mode unit \
 
 - [Pilot guide](benchmark_docs/pilot.md) — task details, sandbox, grading, and options
 - [Design overview](benchmark_docs/README.md) — benchmark architecture and contracts
+- [Prompt writing rules](docs/PROMPT.md) — task, runtime and repair prompt contract
 - [CFU design guide](skills/cfu-designer/SKILL.md) — hardware methodology and templates
 - [Legacy solver and experiments](agents/LEGACY.md)
 
