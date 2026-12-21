@@ -75,6 +75,7 @@
       <h2>Full and Mini</h2>
       <p>Full averages all 19 scores equally. Mini averages five scores using historical stratum weights: <span id="weights"></span>. Weights affect only the score, not costs or pass counts. Ranks are computed separately before filtering.</p>
       <p>Pass@1 shows passes out of all tasks. Naive Yosys shows the geometric mean speedup and median Yosys cells; Vivado shows median Fmax and Area Score, with effective speedup as the geometric mean across passed tasks. Neither a score nor a resource summary alone measures coverage.</p>
+      <p>By default each model shows only its highest-scoring variant across provider, reasoning effort and plan settings. Use the variant toggle beside a model or <strong>Show all variants</strong> to expand every configuration; the benchmarks matrix uses the same selection. Ranks remain those of the full eligible configuration set before filtering or collapsing.</p>
       <h2>Inference costs and tokens</h2>
       <p>Token and cost totals include failed attempts. Input tokens include cached tokens; the small superscript beside each input-token total is the cache-hit ratio, cached input tokens divided by total input tokens. Output tokens are the generated tokens. Cost multiplies uncached input, cached input and output tokens by their respective USD rates per million tokens. Cost per bench divides the total by the number of tasks. Missing rates or usage yield N/A, not zero. Dollar costs and token counts never affect CFU Score.</p>
       <h2>Failure attribution</h2>

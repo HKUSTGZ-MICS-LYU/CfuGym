@@ -97,6 +97,14 @@ td { border-bottom:1px solid var(--line); font-weight:500; }
 .m2 { color:#b3c1d6; } .m2 b { color:#455570; }
 .m3 { color:#e6a374; } .m3 b { color:#813b17; }
 .open { text-align:left; }
+.model-cell { display:flex; align-items:center; gap:8px; }
+.variant-toggle { display:inline-flex; align-items:center; justify-content:center; gap:2px; min-width:26px; height:24px; padding:0 5px; border:1px solid var(--border); border-radius:6px; color:var(--muted); font-size:11px; font-weight:600; flex-shrink:0; background:var(--paper); }
+.variant-toggle:hover { border-color:var(--accent); color:var(--accent); }
+.variant-toggle svg { width:12px; height:12px; }
+.matrix-toggle { margin:5px auto 0; height:22px; padding:0 7px; font-size:10.5px; }
+.variant-row td { background:color-mix(in srgb, var(--pale) 38%, transparent); }
+.variant-row .model-cell { padding-left:24px; }
+.variant-row .identity strong { font-weight:560; }
 .identity { gap:14px; }
 .identity strong { display:block; font-weight:640; font-size:14.5px; letter-spacing:-.24px; color:var(--ink); }
 small { display:block; color:var(--sub); font-size:12px; font-weight:450; margin-top:2px; }

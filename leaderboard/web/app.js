@@ -74,7 +74,8 @@ for (const id of board.rule_order) {
   const rule = board.rules[id];
   ruleState[id] = {
     preset: rule.suites.full.entries.length || !rule.suites.mini.entries.length ? 'full' : 'mini',
-    pageIndex: 1, sortKey: 'score', order: -1, collapsed: false, visible: []
+    pageIndex: 1, sortKey: 'score', order: -1, collapsed: false, visible: [],
+    expandedModels: new Set(), expandableModels: []
   };
 }
 let page = 'leaderboard';
@@ -179,12 +180,34 @@ function heading(key, columns, state) {
   const active = state.sortKey === key;
   return `<th aria-sort="${active ? (state.order > 0 ? 'ascending' : 'descending') : 'none'}"><button data-sort="${key}" title="${columns[key][1]}">${columns[key][0]}${icon(active ? state.order > 0 ? 'up' : 'down' : 'sort')}</button></th>`;
 }
+function compareEntries(a, b, state) {
+  const x = a[state.sortKey], y = b[state.sortKey];
+  return x == null || y == null ? (x == null) - (y == null) : state.order * (x - y);
+}
+function groupModels(entries) {
+  const groups = new Map();
+  for (const entry of entries) {
+    if (!groups.has(entry.model)) groups.set(entry.model, []);
+    groups.get(entry.model).push(entry);
+  }
+  return [...groups.entries()].map(([model, variants]) => {
+    variants.sort((a, b) => b.score - a.score || a.rank - b.rank || a.id - b.id);
+    return {model, variants, best: variants[0]};
+  });
+}
+function variantToggle(entry, ruleId, wide = false) {
+  const group = entry._group;
+  if (!group || group.variants.length < 2 || !entry._isGroupFirst) return '';
+  const expanded = ruleState[ruleId].expandedModels.has(group.model);
+  const text = wide ? `${group.variants.length} variants` : `${group.variants.length}`;
+  return `<button class="variant-toggle${wide ? ' matrix-toggle' : ''}" data-expand="${esc(group.model)}" aria-expanded="${expanded}" title="${expanded ? 'Hide' : 'Show'} ${group.variants.length} variants for ${esc(group.model)}">${icon(expanded ? 'down' : 'right')}<span>${text}</span></button>`;
+}
 function table(rows, ruleId) {
   const columns = columnsFor(ruleId);
   const state = ruleState[ruleId];
   const keys = Object.keys(columns).filter(key => key !== 'score');
   return `<div class="scroll"><table class="rankings"><thead><tr><th>Rank</th><th>Model / Agent</th><th>Provider</th><th>HDL</th><th title="Separate planning phase before implementation">Plan</th>${Object.keys(columns).map(key => heading(key, columns, state)).join('')}<th></th></tr></thead><tbody>${rows.map(e => `
-    <tr data-id="${e.id}"><td>${rank(e.rank)}</td><td><button class="open" aria-haspopup="dialog">${identity(e)}</button></td>
+    <tr data-id="${e.id}"${e._isVariant ? ' class="variant-row"' : ''}><td>${rank(e.rank)}</td><td><div class="model-cell">${variantToggle(e, ruleId)}<button class="open" aria-haspopup="dialog">${identity(e)}</button></div></td>
     <td>${esc(e.provider ?? '—')}</td><td>${languages[e.language]}</td><td><span class="plan${e.plan_first ? ' enabled' : ''}">${filterLabels.plan_first(e.plan_first)}</span></td>
     <td><div class="score">${metric('score', e.score, ruleId)}<span class="track"><span style="width:${Math.min(100, Math.max(0, e.score))}%"></span></span></div></td>
     ${keys.map(key => valueCell(key, e, ruleId)).join('')}<td>${icon('right')}</td></tr>`).join('')}</tbody></table></div>
@@ -192,7 +215,7 @@ function table(rows, ruleId) {
 }
 function matrix(rows, ruleId) {
   const {tasks, weights} = suiteFor(ruleId);
-  return `<div class="scroll"><table class="matrix"><thead><tr><th>Benchmark</th>${rows.map(e => `<th>${modelLabel(e)}<small>${configLabel(e)}</small></th>`).join('')}</tr></thead>
+  return `<div class="scroll"><table class="matrix"><thead><tr><th>Benchmark</th>${rows.map(e => `<th>${modelLabel(e)}<small>${configLabel(e)}</small><small>${esc(e.provider ?? '—')}</small>${variantToggle(e, ruleId, true)}</th>`).join('')}</tr></thead>
     <tbody>${tasks.map(t => `<tr><th>${t}${weights ? ` <small>Weight ${weights[t]}</small>` : ''}</th>${rows.map(e => {
       const r = e.results[t];
       const cell = r.status === 'passed' ? metric('score', r.score, ruleId) : statusCell(r);
@@ -235,14 +258,22 @@ function boardHtml(ruleId, query, filters) {
   const entries = suite.entries;
   const visible = entries.map((e, id) => ({...e, id, rank: entries.findIndex(a => a.score === e.score) + 1}))
     .filter(e => `${e.model} ${e.provider ?? ''} ${e.agent}`.toLowerCase().includes(query) && filters.every(k => String(e[k]) === $('#' + k).value));
-  if (page === 'leaderboard') visible.sort((a, b) => {
-    const x = a[state.sortKey], y = b[state.sortKey];
-    return x == null || y == null ? (x == null) - (y == null) : state.order * (x - y);
-  });
+  if (page === 'leaderboard') visible.sort((a, b) => compareEntries(a, b, state));
   state.visible = visible;
-  const totalPages = Math.max(1, Math.ceil(visible.length / PAGE_SIZE));
+  const groups = groupModels(visible);
+  groups.sort((a, b) => compareEntries(a.best, b.best, state) || a.model.localeCompare(b.model));
+  state.expandableModels = groups.filter(group => group.variants.length > 1).map(group => group.model);
+  const display = [];
+  for (const group of groups) {
+    const expanded = state.expandedModels.has(group.model);
+    const shown = expanded ? group.variants : [group.best];
+    shown.forEach((entry, index) => display.push({
+      ...entry, _group: group, _isGroupFirst: index === 0, _isVariant: index > 0
+    }));
+  }
+  const totalPages = Math.max(1, Math.ceil(display.length / PAGE_SIZE));
   if (state.pageIndex > totalPages) state.pageIndex = totalPages;
-  const rows = visible.slice((state.pageIndex - 1) * PAGE_SIZE, state.pageIndex * PAGE_SIZE);
+  const rows = display.slice((state.pageIndex - 1) * PAGE_SIZE, state.pageIndex * PAGE_SIZE);
   const collapsed = state.collapsed;
   const header = `<div class="board-head">
     <div><h2 class="board-title">${esc(rule.label)}</h2><p class="board-desc">${esc(rule.description)}</p></div>
@@ -250,16 +281,22 @@ function boardHtml(ruleId, query, filters) {
   </div>`;
   const presets = Object.entries(rule.suites).map(([key, s]) => `<button data-preset="${key}" aria-pressed="${key === state.preset}">${label(key)} <span>${s.tasks.length}</span></button>`).join('');
   const exportDisabled = visible.length ? '' : 'disabled';
+  const allExpanded = state.expandableModels.length > 0 && state.expandableModels.every(model => state.expandedModels.has(model));
+  const variantButton = state.expandableModels.length
+    ? `<button class="control" data-variants="${esc(ruleId)}" aria-label="${allExpanded ? 'Collapse' : 'Show'} all variants">${icon(allExpanded ? 'up' : 'down')}<span>${allExpanded ? 'Collapse variants' : 'Show all variants'}</span></button>`
+    : '';
   const toolbar = `<div class="board-toolbar">
     <div class="presets" role="group" aria-label="Benchmark suite for ${esc(rule.label)}">${presets}</div>
-    <div class="tools"><button class="control" data-export="${esc(ruleId)}" ${exportDisabled} aria-label="Export ${esc(rule.label)} CSV" title="Export CSV">${icon('download')}<span>Export CSV</span></button></div>
+    <div class="tools">${variantButton}<button class="control" data-export="${esc(ruleId)}" ${exportDisabled} aria-label="Export ${esc(rule.label)} CSV" title="Export CSV">${icon('download')}<span>Export CSV</span></button></div>
   </div>`;
   let content;
   if (!visible.length) {
     content = `<div class="empty">${entries.length ? 'No matching models. <button class="link clear-filters">Clear search and filters</button>' : 'No results published for this flow and suite yet.'}</div>`;
   } else {
+    const visibleModels = new Set(visible.map(entry => entry.model)).size;
+    const allModels = new Set(entries.map(entry => entry.model)).size;
     const grid = page === 'benchmarks' ? matrix(rows, ruleId) : table(rows, ruleId);
-    content = `${grid}<div class="summary"><span>${visible.length} of ${entries.length} configurations</span><span>${page === 'benchmarks' ? 'CFU Score · Select a cell for details' : 'Select a model for per-benchmark results'}</span></div>${pager(ruleId, visible.length)}`;
+    content = `${grid}<div class="summary"><span>${visibleModels} of ${allModels} models · ${visible.length} of ${entries.length} configurations${display.length < visible.length ? ` · ${display.length} shown` : ''}</span><span>${page === 'benchmarks' ? 'CFU Score · Select a cell for details' : 'Select a model for per-benchmark results'}</span></div>${pager(ruleId, display.length)}`;
   }
   return `<section class="card board" data-board="${esc(ruleId)}" id="board-${esc(ruleId)}">${header}
     <div class="board-body" id="board-body-${esc(ruleId)}" ${collapsed ? 'hidden' : ''}>${toolbar}${content}</div>
@@ -404,6 +441,22 @@ $('#dashboard').onclick = event => {
     return;
   }
   if (!rid) return;
+  if (action.dataset.expand) {
+    const state = ruleState[rid];
+    const model = action.dataset.expand;
+    if (state.expandedModels.has(model)) state.expandedModels.delete(model);
+    else state.expandedModels.add(model);
+    render();
+    return;
+  }
+  if (action.dataset.variants) {
+    const state = ruleState[rid];
+    const allExpanded = state.expandableModels.length > 0
+      && state.expandableModels.every(model => state.expandedModels.has(model));
+    state.expandedModels = new Set(allExpanded ? [] : state.expandableModels);
+    render();
+    return;
+  }
   if (action.dataset.preset) {
     ruleState[rid].preset = action.dataset.preset;
     ruleState[rid].pageIndex = 1;

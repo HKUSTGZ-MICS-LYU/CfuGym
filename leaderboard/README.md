@@ -57,6 +57,11 @@ inference or simulation required. All browser assets are local.
   per page; search and filters apply to both flows, while sort and rank are
   computed per flow over the full filtered set before slicing. Each flow has
   its own CSV export with every filtered row across pages.
+- By default each model row shows only the highest-scoring variant across
+  provider, reasoning effort and plan settings. A per-model variant toggle or
+  the toolbar **Show all variants** control expands all configurations; the
+  benchmarks matrix follows the same collapsed selection. CSV export and rank
+  calculations still cover every filtered configuration.
 
 ### Vivado baseline cache
 
