@@ -99,6 +99,7 @@
         },
         "xgboost": {
           "status": "failed",
+          "reason": "speedup_floor",
           "usage": {
             "input_tokens": 18545457,
             "cached_input_tokens": 17648640,
@@ -228,10 +229,76 @@
         },
         "picojpeg": {
           "status": "failed",
+          "reason": "soc_gen_failed",
           "usage": {
             "input_tokens": 19023041,
             "cached_input_tokens": 17998080,
             "output_tokens": 430363
+          }
+        }
+      }
+    },
+    {
+      "model": "Muse Ember 1.1",
+      "provider": "Meta",
+      "agent": "opencode",
+      "language": "spinal",
+      "reasoning_effort": "high",
+      "plan_first": false,
+      "results": {
+        "nettle-sha256": {
+          "status": "passed",
+          "reference_cycles": 13876,
+          "cfu_cycles": 4028,
+          "num_cells": 28178,
+          "usage": {
+            "input_tokens": 8436807,
+            "cached_input_tokens": 8221424,
+            "output_tokens": 55546
+          }
+        },
+        "tarfind": {
+          "status": "passed",
+          "reference_cycles": 5676,
+          "cfu_cycles": 1407,
+          "num_cells": 17806,
+          "usage": {
+            "input_tokens": 6343608,
+            "cached_input_tokens": 6124176,
+            "output_tokens": 41126
+          }
+        },
+        "wikisort": {
+          "status": "passed",
+          "reference_cycles": 2011625,
+          "cfu_cycles": 328323,
+          "num_cells": 25502,
+          "usage": {
+            "input_tokens": 11842945,
+            "cached_input_tokens": 11433012,
+            "output_tokens": 81873
+          }
+        },
+        "xgboost": {
+          "status": "passed",
+          "reference_cycles": 11243354,
+          "cfu_cycles": 1073621,
+          "num_cells": 9833,
+          "usage": {
+            "input_tokens": 4279415,
+            "cached_input_tokens": 4151024,
+            "output_tokens": 36433
+          }
+        },
+        "picojpeg": {
+          "status": "passed",
+          "reference_cycles": 2348865,
+          "cfu_cycles": 784115,
+          "num_cells": 48150,
+          "usage": {
+            "input_tokens": 11053930,
+            "cached_input_tokens": 10588216,
+            "output_tokens": 98129
           }
         }
       }

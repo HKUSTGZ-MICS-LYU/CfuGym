@@ -1,0 +1,72 @@
+{
+  "baselines": {
+    "3c998bb97c50a68af66d904de527a86076bb9b647bd05cbc64a64c599c89d45b": {
+      "created_at": "2026-12-21T15:09:00Z",
+      "evidence": {
+        "log_relpath": "agents/generated/baselines/vivado/3c998bb97c50a68af66d904de527a86076bb9b647bd05cbc64a64c599c89d45b",
+        "summary_relpath": "agents/generated/baselines/vivado/3c998bb97c50a68af66d904de527a86076bb9b647bd05cbc64a64c599c89d45b/vivado_out/summary.json"
+      },
+      "fmax_mhz": 124.20817289777668,
+      "key": "3c998bb97c50a68af66d904de527a86076bb9b647bd05cbc64a64c599c89d45b",
+      "parameters": {
+        "fpga_part": "xcau25p-ffvb676-2-e",
+        "gen_flags": [
+          "--system-frequency",
+          "100000000",
+          "--with-rvc",
+          "--with-rvm",
+          "--with-rdtime",
+          "--mico-agent-cfu"
+        ],
+        "schema": "cfubench-vivado-baseline/1",
+        "target_frequency_mhz": 100.0
+      },
+      "part": "xcau25p-ffvb676-2-e",
+      "resources": {
+        "cfu": {
+          "bram_36k": 0.0,
+          "dsp": 0.0,
+          "ff": 547.0,
+          "lut": 383.0,
+          "lutram": 0.0,
+          "ramb18": 0.0,
+          "ramb36": 0.0
+        },
+        "soc": {
+          "bram_36k": 128.0,
+          "dsp": 4.0,
+          "ff": 2783.0,
+          "lut": 3059.0,
+          "lutram": 98.0,
+          "ramb18": 0.0,
+          "ramb36": 128.0
+        }
+      },
+      "rtl": {
+        "files": [
+          {
+            "path": "agents/generated/baselines/vivado/3c998bb97c50a68af66d904de527a86076bb9b647bd05cbc64a64c599c89d45b/workspace/soc/MiCoSoc.v",
+            "sha256": "3f8181cd04801aa5c6fbe4af0fbfb267cc3a1e089b36d829229c186491a580c8",
+            "size": 1285297
+          }
+        ],
+        "fileset_sha256": "1143f3491ac5614ad087a7c4b6b766da82e06afd583d741de4db3778952c9d20"
+      },
+      "schema": "cfubench-vivado-baseline/1",
+      "status": "passed",
+      "summary_sha256": "1b8273a2f9e042854a2000f34e0e3191b8b5f45e537a882df360e8fb9c07023a",
+      "target_frequency_mhz": 100.0,
+      "timing": {
+        "hold_datapath_delay_ns": 0.184,
+        "hold_slack_ns": 0.017,
+        "setup_datapath_delay_ns": 7.612,
+        "setup_slack_ns": 1.949
+      },
+      "vivado": {
+        "version": "2025.2"
+      },
+      "vivado_threads": 4
+    }
+  },
+  "schema": "cfubench-vivado-baselines/1"
+}

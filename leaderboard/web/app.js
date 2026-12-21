@@ -27,25 +27,60 @@ const filterLabels = {
   plan_first: value => value == null ? '—' : value ? 'On' : 'Off'
 };
 const filterKeys = Object.keys(filterLabels);
-const columns = {
-  score: ['CFU Score', 'Weighted score out of 100, including failed tasks'],
-  passed: ['Pass@1', 'Passed tasks / total tasks'],
-  speed: ['Speedup', 'Geometric mean across passed tasks'],
-  cells: ['Cells', 'Median Yosys cells across passed tasks'],
-  input_tokens: ['Input tokens', 'Total input tokens across all tasks, cached included'],
-  output_tokens: ['Output tokens', 'Total output tokens across all tasks'],
-  cost: ['Total cost', 'Total inference cost in USD'],
-  average: ['Cost / bench', 'Mean inference cost per task in USD']
+const PAGE_SIZE = 20;
+const columnsByRule = {
+  naive_yosys: {
+    score: ['CFU Score', 'Weighted score out of 100, including failed tasks'],
+    passed: ['Pass@1', 'Passed tasks / total tasks'],
+    speed: ['Speedup', 'Geometric mean across passed tasks'],
+    cells: ['Cells', 'Median Yosys cells across passed tasks'],
+    input_tokens: ['Input tokens', 'Total input tokens across all tasks, cached included'],
+    output_tokens: ['Output tokens', 'Total output tokens across all tasks'],
+    cost: ['Total cost', 'Total inference cost in USD'],
+    average: ['Cost / bench', 'Mean inference cost per task in USD']
+  },
+  vivado: {
+    score: ['CFU Score', 'Weighted Vivado score out of 100, including failed tasks'],
+    passed: ['Pass@1', 'Passed tasks / total tasks'],
+    speed: ['Eff. speedup', 'Geometric mean of raw speedup × capped Fmax gain across passed tasks'],
+    fmax_mhz: ['Fmax', 'Median estimated SoC Fmax from post-route setup slack'],
+    area_score: ['Area score', 'Median weighted CFU post-route device utilization (lower is better)'],
+    input_tokens: ['Input tokens', 'Total input tokens across all tasks, cached included'],
+    output_tokens: ['Output tokens', 'Total output tokens across all tasks'],
+    cost: ['Total cost', 'Total inference cost in USD'],
+    average: ['Cost / bench', 'Mean inference cost per task in USD']
+  }
+};
+const taskColumns = {
+  naive_yosys: ['score', 'speed', 'cells', 'input_tokens', 'output_tokens', 'cost'],
+  vivado: ['score', 'raw_speed', 'speed', 'fmax_mhz', 'freq_factor', 'setup_slack_ns',
+           'hold_slack_ns', 'area_score', 'lut', 'ff', 'bram_36k', 'dsp',
+           'input_tokens', 'output_tokens', 'cost']
+};
+const taskHeaders = {
+  score: 'Score', speed: 'Eff. speedup', raw_speed: 'Raw speedup', cells: 'Cells',
+  fmax_mhz: 'Fmax', freq_factor: 'Freq factor', setup_slack_ns: 'Setup slack',
+  hold_slack_ns: 'Hold slack', area_score: 'Area score', lut: 'LUT', ff: 'FF',
+  bram_36k: 'BRAM36', dsp: 'DSP', input_tokens: 'Input tokens',
+  output_tokens: 'Output tokens', cost: 'Cost'
 };
 const pages = {
   leaderboard: ['CFU Leaderboard', 'Evaluating AI agents on RISC‑V hardware–software co-design.'],
   benchmarks: ['Benchmarks', 'Compare per-task results across the Embench suite.'],
   methodology: ['Methodology', 'How single-submit designs are evaluated, scored and ranked.']
 };
-let page, preset = !board.suites.full.entries.length && board.suites.mini.entries.length ? 'mini' : 'full';
-let sortKey = 'score', order = -1, visible = [];
-const suite = () => board.suites[preset];
+const ruleState = {};
+for (const id of board.rule_order) {
+  const rule = board.rules[id];
+  ruleState[id] = {
+    preset: rule.suites.full.entries.length || !rule.suites.mini.entries.length ? 'full' : 'mini',
+    pageIndex: 1, sortKey: 'score', order: -1, collapsed: false, visible: []
+  };
+}
+let page = 'leaderboard';
 const label = key => key === 'full' ? 'Full' : 'Mini';
+const columnsFor = ruleId => columnsByRule[board.rules[ruleId].kind];
+const suiteFor = ruleId => board.rules[ruleId].suites[ruleState[ruleId].preset];
 function statusLabel(status) {
   if (status === 'timeout') {
     const seconds = board.defaults?.timeout ?? 3600;
@@ -58,10 +93,39 @@ function statusLabel(status) {
   }
   return status.replace('_', ' ');
 }
-const metric = (key, value) => {
+const failureReasonLabels = {
+  speedup_floor: 'below 1.05× floor',
+  cfu_sim_failed: 'CFU simulation failed',
+  cfu_sw_failed: 'workload build failed',
+  soc_gen_failed: 'SoC generation failed',
+  yosys_failed: 'cost estimation failed',
+  invalid_submission: 'invalid submission',
+  reference_invalid: 'reference invalid',
+  reference_mismatch: 'result mismatch'
+};
+function failureReasonLabel(reason) {
+  if (!reason) return '';
+  return failureReasonLabels[reason] ?? String(reason).replaceAll('_', ' ');
+}
+function statusTitle(record) {
+  const label = statusLabel(record.status);
+  return record.reason ? `${label} · ${record.reason}` : label;
+}
+function statusCell(record) {
+  const label = esc(statusLabel(record.status));
+  if (!record.reason) return label;
+  return `<span class="status-main">${label}</span><small class="reason" title="reason: ${esc(record.reason)}">${esc(failureReasonLabel(record.reason))}</small>`;
+}
+const metric = (key, value, ruleId = board.rule_order[0]) => {
   if (value == null) return 'N/A';
   switch (key) {
-    case 'cells': return value.toLocaleString('en-US');
+    case 'cells': case 'lut': case 'ff': case 'bram_36k': case 'dsp':
+      return Number.isInteger(value) ? value.toLocaleString('en-US')
+        : value.toLocaleString('en-US', {maximumFractionDigits: 2});
+    case 'fmax_mhz': return value.toFixed(1) + ' MHz';
+    case 'area_score': return value.toFixed(3);
+    case 'freq_factor': return value.toFixed(3) + '×';
+    case 'setup_slack_ns': case 'hold_slack_ns': return value.toFixed(3) + ' ns';
     case 'input_tokens': case 'output_tokens':
       if (value >= 1e9) return (value / 1e9).toFixed(2) + 'B';
       if (value >= 1e6) return (value / 1e6).toFixed(2) + 'M';
@@ -69,10 +133,33 @@ const metric = (key, value) => {
       return value.toLocaleString('en-US');
     case 'cost': case 'average': return '$' + value.toFixed(2);
     case 'speed': return value.toFixed(2) + '×';
-    case 'passed': return `${value}<span class="denom">/${suite().tasks.length}</span>`;
+    case 'passed': return `${value}<span class="denom">/${suiteFor(ruleId).tasks.length}</span>`;
     default: return value.toFixed(2);
   }
 };
+const cachePercent = ratio => {
+  const value = ratio * 100;
+  return (value < 10 ? value.toFixed(1) : value.toFixed(0)) + '%';
+};
+function inputTokens(value, cached, ratio) {
+  if (value == null) return 'N/A';
+  const text = metric('input_tokens', value);
+  if (ratio == null) return text;
+  const title = cached == null
+    ? `${cachePercent(ratio)} cached input`
+    : `${cached.toLocaleString('en-US')} of ${value.toLocaleString('en-US')} input tokens cached (${cachePercent(ratio)})`;
+  return `${text}<sup class="cache-ratio" title="${title}">${cachePercent(ratio)}</sup>`;
+}
+function valueCell(key, entry, ruleId) {
+  const value = entry[key];
+  if (key === 'input_tokens') {
+    return `<td${value != null ? ` title="${value.toLocaleString('en-US')} input tokens"` : ''}>${inputTokens(value, entry.cached_input_tokens, entry.cache_ratio)}</td>`;
+  }
+  if (key === 'output_tokens') {
+    return `<td${value != null ? ` title="${value.toLocaleString('en-US')}"` : ''}>${metric(key, value, ruleId)}</td>`;
+  }
+  return `<td>${metric(key, value, ruleId)}</td>`;
+}
 function modelLabel(e) {
   return `${esc(e.model)} <span class="effort" title="Reasoning effort">${esc(filterLabels.reasoning_effort(e.reasoning_effort))}</span>`;
 }
@@ -88,62 +175,149 @@ function rank(n) {
   if (n > 3) return n;
   return `<span class="medal m${n}"><svg viewBox="0 0 28 32" aria-hidden="true"><path fill="currentColor" d="M5 17h18v14l-9-4-9 4z"/><circle cx="14" cy="13" r="12" fill="currentColor"/><circle cx="14" cy="13" r="10" fill="white" fill-opacity=".42" stroke="white"/></svg><b>${n}</b></span>`;
 }
-function heading(key) {
-  const active = sortKey === key;
-  return `<th aria-sort="${active ? (order > 0 ? 'ascending' : 'descending') : 'none'}"><button data-sort="${key}" title="${columns[key][1]}">${columns[key][0]}${icon(active ? order > 0 ? 'up' : 'down' : 'sort')}</button></th>`;
+function heading(key, columns, state) {
+  const active = state.sortKey === key;
+  return `<th aria-sort="${active ? (state.order > 0 ? 'ascending' : 'descending') : 'none'}"><button data-sort="${key}" title="${columns[key][1]}">${columns[key][0]}${icon(active ? state.order > 0 ? 'up' : 'down' : 'sort')}</button></th>`;
 }
-function table() {
-  return `<div class="scroll"><table class="rankings"><thead><tr><th>Rank</th><th>Model / Agent</th><th>Provider</th><th>HDL</th><th title="Separate planning phase before implementation">Plan</th>${Object.keys(columns).map(heading).join('')}<th></th></tr></thead><tbody>${visible.map(e => `
+function table(rows, ruleId) {
+  const columns = columnsFor(ruleId);
+  const state = ruleState[ruleId];
+  const keys = Object.keys(columns).filter(key => key !== 'score');
+  return `<div class="scroll"><table class="rankings"><thead><tr><th>Rank</th><th>Model / Agent</th><th>Provider</th><th>HDL</th><th title="Separate planning phase before implementation">Plan</th>${Object.keys(columns).map(key => heading(key, columns, state)).join('')}<th></th></tr></thead><tbody>${rows.map(e => `
     <tr data-id="${e.id}"><td>${rank(e.rank)}</td><td><button class="open" aria-haspopup="dialog">${identity(e)}</button></td>
     <td>${esc(e.provider ?? '—')}</td><td>${languages[e.language]}</td><td><span class="plan${e.plan_first ? ' enabled' : ''}">${filterLabels.plan_first(e.plan_first)}</span></td>
-    <td><div class="score">${metric('score', e.score)}<span class="track"><span style="width:${e.score}%"></span></span></div></td>
-    ${['passed', 'speed', 'cells', 'input_tokens', 'output_tokens', 'cost', 'average'].map(k => `<td${['input_tokens', 'output_tokens'].includes(k) && e[k] != null ? ` title="${e[k].toLocaleString('en-US')}"` : ''}>${metric(k, e[k])}</td>`).join('')}<td>${icon('right')}</td></tr>`).join('')}</tbody></table></div>`;
+    <td><div class="score">${metric('score', e.score, ruleId)}<span class="track"><span style="width:${Math.min(100, Math.max(0, e.score))}%"></span></span></div></td>
+    ${keys.map(key => valueCell(key, e, ruleId)).join('')}<td>${icon('right')}</td></tr>`).join('')}</tbody></table></div>
+    <p class="footnote"><sup class="cache-ratio">%</sup> Superscript in Input tokens is the cache-hit ratio: cached input tokens ÷ total input tokens. Input tokens already include cached tokens; N/A means usage was not recorded.</p>`;
 }
-function matrix() {
-  const {tasks, weights} = suite();
-  return `<div class="scroll"><table class="matrix"><thead><tr><th>Benchmark</th>${visible.map(e => `<th>${modelLabel(e)}<small>${configLabel(e)}</small></th>`).join('')}</tr></thead>
-    <tbody>${tasks.map(t => `<tr><th>${t}${weights ? ` <small>Weight ${weights[t]}</small>` : ''}</th>${visible.map(e => {
+function matrix(rows, ruleId) {
+  const {tasks, weights} = suiteFor(ruleId);
+  return `<div class="scroll"><table class="matrix"><thead><tr><th>Benchmark</th>${rows.map(e => `<th>${modelLabel(e)}<small>${configLabel(e)}</small></th>`).join('')}</tr></thead>
+    <tbody>${tasks.map(t => `<tr><th>${t}${weights ? ` <small>Weight ${weights[t]}</small>` : ''}</th>${rows.map(e => {
       const r = e.results[t];
-      return `<td><button data-id="${e.id}" data-task="${t}" style="--weight:${r.score}%" title="${t} · ${esc(e.model)} · ${statusLabel(r.status)}">${r.status === 'passed' ? metric('score', r.score) : statusLabel(r.status)}</button></td>`;
+      const cell = r.status === 'passed' ? metric('score', r.score, ruleId) : statusCell(r);
+      return `<td><button data-id="${e.id}" data-task="${t}" style="--weight:${r.score}%" title="${t} · ${esc(e.model)} · ${esc(statusTitle(r))}">${cell}</button></td>`;
     }).join('')}</tr>`).join('')}</tbody></table></div>`;
+}
+function pageNumbers(totalPages, current) {
+  if (totalPages <= 9) return Array.from({length: totalPages}, (_, i) => i + 1);
+  const pages = new Set([1, totalPages, current - 1, current, current + 1]
+    .filter(n => n >= 1 && n <= totalPages));
+  const sorted = [...pages].sort((a, b) => a - b);
+  const result = [];
+  let previous = 0;
+  for (const n of sorted) {
+    if (n - previous > 1) result.push('…');
+    result.push(n);
+    previous = n;
+  }
+  return result;
+}
+function pager(ruleId, total) {
+  const state = ruleState[ruleId];
+  const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
+  const buttons = pageNumbers(totalPages, state.pageIndex).map(n => n === '…'
+    ? '<span class="ellipsis" aria-hidden="true">…</span>'
+    : `<button class="page${n === state.pageIndex ? ' active' : ''}" data-page="${n}" aria-current="${n === state.pageIndex ? 'page' : 'false'}">${n}</button>`).join('');
+  return `<nav class="pager" aria-label="Pagination for ${esc(board.rules[ruleId].label)}">
+    <span class="pager-info">Page ${state.pageIndex} of ${totalPages} · ${PAGE_SIZE} per page</span>
+    <div class="pager-buttons">
+      <button class="page-nav" data-page="${Math.max(1, state.pageIndex - 1)}" ${state.pageIndex === 1 ? 'disabled' : ''}>Prev</button>
+      ${buttons}
+      <button class="page-nav" data-page="${Math.min(totalPages, state.pageIndex + 1)}" ${state.pageIndex === totalPages ? 'disabled' : ''}>Next</button>
+    </div>
+  </nav>`;
+}
+function boardHtml(ruleId, query, filters) {
+  const rule = board.rules[ruleId];
+  const state = ruleState[ruleId];
+  const suite = rule.suites[state.preset];
+  const entries = suite.entries;
+  const visible = entries.map((e, id) => ({...e, id, rank: entries.findIndex(a => a.score === e.score) + 1}))
+    .filter(e => `${e.model} ${e.provider ?? ''} ${e.agent}`.toLowerCase().includes(query) && filters.every(k => String(e[k]) === $('#' + k).value));
+  if (page === 'leaderboard') visible.sort((a, b) => {
+    const x = a[state.sortKey], y = b[state.sortKey];
+    return x == null || y == null ? (x == null) - (y == null) : state.order * (x - y);
+  });
+  state.visible = visible;
+  const totalPages = Math.max(1, Math.ceil(visible.length / PAGE_SIZE));
+  if (state.pageIndex > totalPages) state.pageIndex = totalPages;
+  const rows = visible.slice((state.pageIndex - 1) * PAGE_SIZE, state.pageIndex * PAGE_SIZE);
+  const collapsed = state.collapsed;
+  const header = `<div class="board-head">
+    <div><h2 class="board-title">${esc(rule.label)}</h2><p class="board-desc">${esc(rule.description)}</p></div>
+    <button class="control collapse" data-collapse="${esc(ruleId)}" aria-expanded="${!collapsed}" aria-controls="board-body-${esc(ruleId)}">${icon(collapsed ? 'down' : 'up')}<span>${collapsed ? 'Expand' : 'Collapse'}</span></button>
+  </div>`;
+  const presets = Object.entries(rule.suites).map(([key, s]) => `<button data-preset="${key}" aria-pressed="${key === state.preset}">${label(key)} <span>${s.tasks.length}</span></button>`).join('');
+  const exportDisabled = visible.length ? '' : 'disabled';
+  const toolbar = `<div class="board-toolbar">
+    <div class="presets" role="group" aria-label="Benchmark suite for ${esc(rule.label)}">${presets}</div>
+    <div class="tools"><button class="control" data-export="${esc(ruleId)}" ${exportDisabled} aria-label="Export ${esc(rule.label)} CSV" title="Export CSV">${icon('download')}<span>Export CSV</span></button></div>
+  </div>`;
+  let content;
+  if (!visible.length) {
+    content = `<div class="empty">${entries.length ? 'No matching models. <button class="link clear-filters">Clear search and filters</button>' : 'No results published for this flow and suite yet.'}</div>`;
+  } else {
+    const grid = page === 'benchmarks' ? matrix(rows, ruleId) : table(rows, ruleId);
+    content = `${grid}<div class="summary"><span>${visible.length} of ${entries.length} configurations</span><span>${page === 'benchmarks' ? 'CFU Score · Select a cell for details' : 'Select a model for per-benchmark results'}</span></div>${pager(ruleId, visible.length)}`;
+  }
+  return `<section class="card board" data-board="${esc(ruleId)}" id="board-${esc(ruleId)}">${header}
+    <div class="board-body" id="board-body-${esc(ruleId)}" ${collapsed ? 'hidden' : ''}>${toolbar}${content}</div>
+  </section>`;
 }
 function render() {
   const query = $('#search').value.trim().toLowerCase();
   const filters = filterKeys.filter(k => $('#' + k).value);
   $('#count').textContent = filters.length || '';
-  $('#presets').innerHTML = Object.entries(board.suites).map(([key, s]) => `<button data-preset="${key}" aria-pressed="${key === preset}">${label(key)} <span>${s.tasks.length}</span></button>`).join('');
-  const {entries} = suite();
-  visible = entries.map((e, id) => ({...e, id, rank: entries.findIndex(a => a.score === e.score) + 1}))
-    .filter(e => `${e.model} ${e.provider ?? ''} ${e.agent}`.toLowerCase().includes(query) && filters.every(k => String(e[k]) === $('#' + k).value));
-  if (page === 'leaderboard') visible.sort((a, b) => {
-    const x = a[sortKey], y = b[sortKey];
-    return x == null || y == null ? (x == null) - (y == null) : order * (x - y);
-  });
-  $('#export').disabled = !visible.length;
-  const grid = page === 'benchmarks' ? (visible.length ? matrix() : '') : table();
-  $('#results').innerHTML = grid + (visible.length ?
-    `<div class="summary"><span>${visible.length} of ${entries.length} configurations</span><span>${page === 'benchmarks' ? 'CFU Score · Select a cell for details' : 'Select a model for per-benchmark results'}</span></div>` :
-    `<div class="empty">${entries.length ? 'No matching models. <button class="link" id="clear">Clear search and filters</button>' : 'No results published for this suite yet.'}</div>`);
+  const shortLabels = {naive_yosys: 'Naive Yosys', vivado: 'Vivado'};
+  $('#meta-rule').textContent = board.rule_order.map(id => shortLabels[id] ?? board.rules[id].label).join(' / ');
+  $('#boards').innerHTML = board.rule_order.map(id => boardHtml(id, query, filters)).join('');
 }
-function details(id, task) {
-  const e = suite().entries[id];
+function details(id, task, ruleId) {
+  const rule = board.rules[ruleId];
+  const state = ruleState[ruleId];
+  const e = rule.suites[state.preset].entries[id];
+  const taskKeys = taskColumns[rule.kind];
+  const taskCells = Object.entries(e.results).map(([name, r]) => `<tr class="${name === task ? 'selected' : ''}"><td>${name}</td><td class="${r.status === 'passed' ? 'pass' : 'fail'}">${statusCell(r)}</td>${taskKeys.map(k => `<td>${k === 'input_tokens' ? inputTokens(r.input_tokens, r.cached_input_tokens, r.cache_ratio) : metric(k, r[k], ruleId)}</td>`).join('')}</tr>`).join('');
+  const stats = [
+    `<strong>${label(state.preset)} · ${metric('score', e.score, ruleId)} pts</strong>`,
+    `<span>${metric('passed', e.passed, ruleId)} passed</span>`,
+    ...(rule.kind === 'vivado'
+      ? [`<span>median Fmax ${metric('fmax_mhz', e.fmax_mhz, ruleId)}</span>`, `<span>median Area ${metric('area_score', e.area_score, ruleId)}</span>`] : []),
+    `<span>${inputTokens(e.input_tokens, e.cached_input_tokens, e.cache_ratio)} input tokens</span>`,
+    `<span>${metric('output_tokens', e.output_tokens, ruleId)} output tokens</span>`,
+    `<span>${metric('cost', e.cost, ruleId)} total</span>`,
+    `<span>${metric('average', e.average, ruleId)} / bench</span>`
+  ].join('');
   $('#identity').innerHTML = `<div id="detail-name">${identity(e, true)}</div>`;
-  $('#breakdown').innerHTML = `<div class="stats"><strong>${label(preset)} · ${metric('score', e.score)} pts</strong><span>${metric('passed', e.passed)} passed</span><span>${metric('input_tokens', e.input_tokens)} input tokens</span><span>${metric('output_tokens', e.output_tokens)} output tokens</span><span>${metric('cost', e.cost)} total</span><span>${metric('average', e.average)} / bench</span></div>
-    <div class="scroll"><table><thead><tr><th>Benchmark</th><th>Status</th><th>Score</th><th>Speedup</th><th>Cells</th><th>Input tokens</th><th>Output tokens</th><th>Cost</th></tr></thead><tbody>${Object.entries(e.results).map(([name, r]) => `<tr class="${name === task ? 'selected' : ''}"><td>${name}</td><td class="${r.status === 'passed' ? 'pass' : 'fail'}">${statusLabel(r.status)}</td>${['score', 'speed', 'cells', 'input_tokens', 'output_tokens', 'cost'].map(k => `<td>${metric(k, r[k])}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
+  $('#breakdown').innerHTML = `<div class="stats">${stats}</div>
+    <div class="scroll"><table><thead><tr><th>Benchmark</th><th>Status</th>${taskKeys.map(k => `<th>${taskHeaders[k] ?? k}</th>`).join('')}</tr></thead><tbody>${taskCells}</tbody></table></div>`;
   $('#detail').showModal();
   $('#detail').scrollTop = 0;
   $('.selected')?.scrollIntoView({block: 'center'});
 }
-function exportCSV() {
-  const rows = [['source', 'suite', 'rank', 'model', 'provider', ...filterKeys, ...Object.keys(columns), 'task', 'status', 'task_score', 'speedup', 'num_cells', 'task_input_tokens', 'task_output_tokens', 'task_cost_usd']];
-  for (const e of visible) for (const [t, r] of Object.entries(e.results)) {
-    rows.push(['reviewed', preset, e.rank, e.model, e.provider ?? '', ...filterKeys.map(k => e[k]), ...Object.keys(columns).map(k => e[k]), t, r.status, r.score, r.speed, r.cells, r.input_tokens, r.output_tokens, r.cost]);
+function exportCSV(ruleId) {
+  const rule = board.rules[ruleId];
+  const state = ruleState[ruleId];
+  const columns = columnsFor(ruleId);
+  const taskCols = rule.kind === 'vivado'
+    ? ['raw_speedup', 'effective_speedup', 'fmax_mhz', 'freq_factor', 'setup_slack_ns',
+       'hold_slack_ns', 'area_score', 'lut', 'ff', 'bram_36k', 'dsp']
+    : ['speedup', 'num_cells'];
+  const header = ['source', 'suite', 'rule', 'rank', 'model', 'provider', ...filterKeys, ...Object.keys(columns), 'task', 'status', 'task_reason', 'task_score', ...taskCols, 'task_input_tokens', 'task_output_tokens', 'task_cost_usd', 'cached_input_tokens', 'cache_ratio', 'task_cached_input_tokens', 'task_cache_ratio'];
+  const rows = [header];
+  for (const e of state.visible) for (const [t, r] of Object.entries(e.results)) {
+    const taskValues = rule.kind === 'vivado'
+      ? [r.raw_speed, r.speed, r.fmax_mhz, r.freq_factor, r.setup_slack_ns, r.hold_slack_ns,
+         r.area_score, r.lut, r.ff, r.bram_36k, r.dsp]
+      : [r.speed, r.cells];
+    rows.push(['reviewed', state.preset, rule.label, e.rank, e.model, e.provider ?? '', ...filterKeys.map(k => e[k]), ...Object.keys(columns).map(k => e[k]), t, r.status, r.reason ?? '', r.score, ...taskValues, r.input_tokens, r.output_tokens, r.cost, e.cached_input_tokens, e.cache_ratio, r.cached_input_tokens, r.cache_ratio]);
   }
   const quote = v => '"' + String(v ?? '').replace(/^\s*[=+@-]/, "'$&").replaceAll('"', '""') + '"';
   const csv = rows.map(row => row.map(quote).join(',')).join('\r\n');
   const a = document.createElement('a');
   a.href = URL.createObjectURL(new Blob([csv], {type: 'text/csv;charset=utf-8'}));
-  a.download = `cfugym-${preset}.csv`;
+  a.download = `cfugym-${state.preset}-${rule.id}.csv`;
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
@@ -157,9 +331,10 @@ function navigate() {
   $('h1').textContent = pages[page][0];
   document.title = `${pages[page][0]} · CfuGym-Bench`;
   $('#subtitle').textContent = pages[page][1];
-  $('#board').hidden = page === 'methodology';
-  $('#method').hidden = !$('#board').hidden;
+  $('#dashboard').hidden = page === 'methodology';
+  $('#method').hidden = page !== 'methodology';
   $('#detail').close();
+  for (const id of board.rule_order) ruleState[id].pageIndex = 1;
   render();
   window.scrollTo(0, 0);
 }
@@ -169,11 +344,15 @@ function theme(dark) {
   $('#theme').setAttribute('aria-pressed', dark);
 }
 for (const k of filterKeys) {
-  const choices = new Set(Object.values(board.suites).flatMap(s => s.entries.map(e => e[k])));
+  const choices = new Set(board.rule_order.flatMap(id => Object.values(board.rules[id].suites)
+    .flatMap(s => s.entries.map(e => e[k]))));
   const select = $('#' + k);
   select.add(new Option('All', ''));
   choices.forEach(v => select.add(new Option(filterLabels[k](v), String(v))));
-  select.onchange = render;
+  select.onchange = () => {
+    for (const id of board.rule_order) ruleState[id].pageIndex = 1;
+    render();
+  };
 }
 const defaults = board.defaults;
 const duration = seconds => seconds % 60 ? `${seconds} s` : `${seconds / 60} min`;
@@ -191,32 +370,77 @@ $('#run-defaults').textContent = [
   languages[defaults.hw_lang], `Plan: ${filterLabels.plan_first(defaults.plan_first)}`,
   defaults.allow_network ? 'Open network' : 'Closed network', defaults.image
 ].join(' · ');
-$('#weights').textContent = Object.entries(board.suites.mini.weights).map(([t, w]) => `${t} (${w})`).join(', ');
-$('#board').onclick = event => {
+const naiveRule = board.rules.naive_yosys;
+const vivadoRule = board.rules.vivado;
+const weightsText = Object.entries((naiveRule?.suites.mini ?? board.rules[board.rule_order[0]].suites.mini).weights ?? {})
+  .map(([t, w]) => `${t} (${w})`).join(', ');
+$('#weights').textContent = weightsText;
+if (naiveRule) $('#naive-formula').textContent = naiveRule.score_formula;
+if (vivadoRule) {
+  $('#vivado-formula').textContent = vivadoRule.score_formula;
+  $('#fmax-cap').textContent = `${(vivadoRule.fmax_gain_cap * 100).toFixed(0)}%`;
+  $('#area-half').textContent = vivadoRule.area_half_points;
+  $('#area-weights').textContent = Object.entries(vivadoRule.area_weights)
+    .map(([key, weight]) => `${key} ${weight}`).join(' · ');
+  $('#part-capacities').textContent = Object.entries(vivadoRule.part_capacities)
+    .map(([part, values]) => `${part}: ` + Object.entries(values)
+      .map(([key, capacity]) => `${key} ${capacity.toLocaleString('en-US')}`).join(' / ')).join('; ');
+}
+$('#dashboard').onclick = event => {
   const action = event.target.closest('button, tr[data-id]');
   if (!action) return;
-  const {sort, preset: key} = action.dataset;
-  if (key) { preset = key; render(); }
-  if (sort) {
-    order = sortKey === sort ? -order : ['cost', 'average', 'cells', 'input_tokens', 'output_tokens'].includes(sort) ? 1 : -1;
-    sortKey = sort;
-    render();
-    $(`[data-sort="${sort}"]`).focus({preventScroll: true});
-  }
-  const row = action.closest('[data-id]');
-  if (row) details(row.dataset.id, row.dataset.task);
-  if (['reset', 'clear'].includes(action.id)) {
+  if (action.id === 'reset' || action.classList.contains('clear-filters')) {
     $('#search').value = '';
     filterKeys.forEach(k => { $('#' + k).value = ''; });
+    for (const id of board.rule_order) ruleState[id].pageIndex = 1;
     render();
+    return;
   }
+  const boardEl = action.closest('.board');
+  const rid = boardEl?.dataset.board;
+  if (action.dataset.collapse) {
+    ruleState[rid].collapsed = !ruleState[rid].collapsed;
+    render();
+    return;
+  }
+  if (!rid) return;
+  if (action.dataset.preset) {
+    ruleState[rid].preset = action.dataset.preset;
+    ruleState[rid].pageIndex = 1;
+    render();
+    return;
+  }
+  if (action.dataset.page) {
+    ruleState[rid].pageIndex = Number(action.dataset.page);
+    render();
+    return;
+  }
+  if (action.dataset.export) {
+    exportCSV(rid);
+    return;
+  }
+  if (action.dataset.sort) {
+    const state = ruleState[rid];
+    state.order = state.sortKey === action.dataset.sort
+      ? -state.order
+      : ['cost', 'average', 'cells', 'input_tokens', 'output_tokens', 'fmax_mhz', 'area_score'].includes(action.dataset.sort) ? 1 : -1;
+    state.sortKey = action.dataset.sort;
+    state.pageIndex = 1;
+    render();
+    document.querySelector(`[data-board="${rid}"] [data-sort="${action.dataset.sort}"]`)?.focus({preventScroll: true});
+    return;
+  }
+  const row = action.closest('[data-id]');
+  if (row) details(row.dataset.id, row.dataset.task, rid);
 };
 $('#filters').onclick = () => {
   $('#panel').hidden = !$('#panel').hidden;
   $('#filters').setAttribute('aria-expanded', !$('#panel').hidden);
 };
-$('#search').oninput = render;
-$('#export').onclick = exportCSV;
+$('#search').oninput = () => {
+  for (const id of board.rule_order) ruleState[id].pageIndex = 1;
+  render();
+};
 $('#close').onclick = () => $('#detail').close();
 $('#detail').onclick = event => { if (event.target === $('#detail')) $('#detail').close(); };
 $('#theme').onclick = () => {

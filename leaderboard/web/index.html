@@ -24,26 +24,26 @@
     <section class="hero">
       <div><h1>CFU Leaderboard</h1>
       <p id="subtitle"></p>
-      <div class="meta"><span><i data-icon="send"></i>Single submit</span><span><i data-icon="chip"></i>Yosys</span><span><i data-icon="tag"></i>v1.0</span></div></div>
+      <div class="meta"><span><i data-icon="send"></i>Single submit</span><span><i data-icon="chip"></i><strong id="meta-rule">Naive Yosys / Vivado</strong></span><span><i data-icon="tag"></i>v1.0</span></div></div>
     </section>
-    <section id="board" class="card">
-      <div class="toolbar">
-        <div id="presets" role="group" aria-label="Benchmark suite"></div>
-        <div class="tools">
-          <label class="search"><i data-icon="search"></i><input type="search" id="search" aria-label="Search models" placeholder="Search models…"></label>
-          <button class="control" id="filters" aria-expanded="false" aria-controls="panel"><i data-icon="filter"></i>Filters<span id="count"></span></button>
-          <button class="control" id="export" aria-label="Export CSV" title="Export CSV"><i data-icon="download"></i><span>Export CSV</span></button>
+    <div id="dashboard">
+      <section id="controls" class="card">
+        <div class="toolbar">
+          <div class="tools">
+            <label class="search"><i data-icon="search"></i><input type="search" id="search" aria-label="Search models" placeholder="Search models…"></label>
+            <button class="control" id="filters" aria-expanded="false" aria-controls="panel"><i data-icon="filter"></i>Filters<span id="count"></span></button>
+          </div>
         </div>
-      </div>
-      <div id="panel" hidden>
-        <label>Agent <select id="agent"></select></label>
-        <label>Hardware language <select id="language"></select></label>
-        <label>Reasoning <select id="reasoning_effort"></select></label>
-        <label>Plan <select id="plan_first"></select></label>
-        <button class="link" id="reset">Clear filters</button>
-      </div>
-      <div id="results"></div>
-    </section>
+        <div id="panel" hidden>
+          <label>Agent <select id="agent"></select></label>
+          <label>Hardware language <select id="language"></select></label>
+          <label>Reasoning <select id="reasoning_effort"></select></label>
+          <label>Plan <select id="plan_first"></select></label>
+          <button class="link" id="reset">Clear filters</button>
+        </div>
+      </section>
+      <div id="boards"></div>
+    </div>
     <section id="method" class="card" hidden>
       <h2>Benchmark defaults</h2>
       <p>These are the starting settings for <code>python3 -m cfubench benchmark</code>. Budgets apply to each task attempt, not the whole suite. The solver and grader have separate clocks.</p>
@@ -63,14 +63,22 @@
         <li><strong>Seal one answer.</strong> Run <code>bench submit</code> before the deadline. A normal exit also seals the current files if no answer was submitted. No repair rounds or best-of-N selection.</li>
         <li><strong>Pass official grading.</strong> The sealed design must pass integrity and correctness checks, execute the CFU, achieve at least <strong>1.05×</strong> cold single-call speedup over the scalar reference and use at most <strong>100,000</strong> standalone Yosys generic cells.</li>
       </ol>
-      <h2>CFU Score</h2>
-      <div class="formula">100 × (1 − 1 / speedup) / (1 + cells / 100,000)</div>
-      <p>Speedup is reference cycles divided by CFU cycles. A 2× speedup saves half the cycles. With 10,000 cells this earns 45.45 points. Out of time (60 min), out of tokens (20M), failed, invalid or missing submissions earn zero. Infrastructure errors require a replay before ranking.</p>
+      <h2>Scoring flows</h2>
+      <p>Each flow has its own leaderboard, ranking, score and pagination. A reviewed submission may appear in both leaderboards, but Naive Yosys and Vivado scores are never mixed or compared as one ranking. Collapse either flow independently.</p>
+      <h3>Naive Yosys Flow</h3>
+      <div class="formula" id="naive-formula">100 × (1 − 1 / speedup) / (1 + cells / 100,000)</div>
+      <p>Speedup is reference cycles divided by CFU cycles. A 2× speedup saves half the cycles. With 10,000 Yosys cells this earns 45.45 points. Out of time (60 min), out of tokens (20M), failed, invalid or missing submissions earn zero. Infrastructure errors require a replay before ranking.</p>
+      <h3>Vivado-based FPGA Flow</h3>
+      <div class="formula" id="vivado-formula">100 × max(0, 1 − 1 / effective_speedup) / (1 + area_score / 10)</div>
+      <p>SoC frequency is estimated from the post-route setup slack at the target clock: <code>Fmax = 1000 / (1000 / Ftarget − setup_slack_ns)</code> in MHz. This is timing-derived headroom, not a measured Fmax. Effective speedup multiplies the cycle speedup by a capped frequency gain: <code>S_eff = (reference_cycles / cfu_cycles) × min(Fmax / Fref, <span id="fmax-cap">110%</span>)</code>. <code>Fref</code> is the reviewed reference frequency when supplied, otherwise the cached baseline Fmax for the same part and target clock (falling back to the target frequency). A passed Vivado entry must have nonnegative setup and hold slack and closed implementation evidence.</p>
+      <p>Area Score is one weighted CFU post-route utilization number: <code>100 × Σ(weight × used / capacity)</code>, where <span id="area-weights"></span>. The fixed capacity basis is <span id="part-capacities"></span>. Lower is better; auxiliary resource rows are not added again when LUT and BRAM36 tiles already account for them. A task score halves at Area Score <span id="area-half">10</span>. Failed, timed-out, invalid or missing submissions earn zero.</p>
       <h2>Full and Mini</h2>
       <p>Full averages all 19 scores equally. Mini averages five scores using historical stratum weights: <span id="weights"></span>. Weights affect only the score, not costs or pass counts. Ranks are computed separately before filtering.</p>
-      <p>Pass@1 shows passes out of all tasks. Speedup is the geometric mean and cells the median across passed tasks only. Neither number alone measures coverage.</p>
+      <p>Pass@1 shows passes out of all tasks. Naive Yosys shows the geometric mean speedup and median Yosys cells; Vivado shows median Fmax and Area Score, with effective speedup as the geometric mean across passed tasks. Neither a score nor a resource summary alone measures coverage.</p>
       <h2>Inference costs and tokens</h2>
-      <p>Token and cost totals include failed attempts. Input tokens include cached tokens; output tokens are the generated tokens. Cost multiplies uncached input, cached input and output tokens by their respective USD rates per million tokens. Cost per bench divides the total by the number of tasks. Missing rates or usage yield N/A, not zero. Dollar costs and token counts never affect CFU Score.</p>
+      <p>Token and cost totals include failed attempts. Input tokens include cached tokens; the small superscript beside each input-token total is the cache-hit ratio, cached input tokens divided by total input tokens. Output tokens are the generated tokens. Cost multiplies uncached input, cached input and output tokens by their respective USD rates per million tokens. Cost per bench divides the total by the number of tasks. Missing rates or usage yield N/A, not zero. Dollar costs and token counts never affect CFU Score.</p>
+      <h2>Failure attribution</h2>
+      <p>Non-passing tasks keep their outcome status: out of time, out of tokens, no submission or failed. A failed task also records the final grade's short sanitized reason code, for example <code>speedup_floor</code>, <code>cfu_sim_failed</code>, <code>cfu_sw_failed</code> or <code>soc_gen_failed</code>. The leaderboard shows that attribution beside failed in the matrix and details views and exports it as <code>task_reason</code> in CSV. Failed records without a valid reason reject the build; passed records carry no reason.</p>
     </section>
     <noscript>Enable JavaScript to view the interactive results.</noscript>
   </main>
