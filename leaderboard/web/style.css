@@ -32,7 +32,7 @@ nav a[aria-current]::after { content:''; position:absolute; height:3px; backgrou
 .links { margin-left:auto; gap:20px; }
 .links a { color:var(--text); }
 .links a svg { width:14px; margin-left:-4px; }
-.dark .links img, .dark .openai { filter:invert(1); }
+.dark .links img, .dark .openai, .dark .zai { filter:invert(1); }
 #theme { color:var(--muted); border-left:1px solid var(--border); padding:2px 0 2px 20px; }
 #theme svg { width:20px; height:20px; }
 .hero { display:flex; align-items:center; min-height:218px; background:url(assets/chip.svg) no-repeat right center / auto 100%; }

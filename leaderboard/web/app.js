@@ -167,7 +167,7 @@ function configLabel(e) {
   return `${esc(e.agent)} · ${languages[e.language]} · Plan ${filterLabels.plan_first(e.plan_first)}`;
 }
 function identity(e, expanded = false) {
-  const brands = {Claude: 'claude-color', GPT: 'openai', Gemini: 'gemini-color', DeepSeek: 'deepseek-color', Qwen: 'qwen-color', Devstral: 'mistral-color'};
+  const brands = {Claude: 'claude-color', GPT: 'openai', Gemini: 'gemini-color', DeepSeek: 'deepseek-color', Qwen: 'qwen-color', Devstral: 'mistral-color', GLM: 'zai', Muse: 'meta-color'};
   const logo = Object.entries(brands).find(([prefix]) => e.model.startsWith(prefix))?.[1] || 'mark';
   return `<span class="identity"><img class="${logo}" src="assets/${logo}.svg" width="27" height="27" alt=""><span><strong>${modelLabel(e)}</strong><small>${expanded ? configLabel(e) : esc(e.agent)}</small></span></span>`;
 }
