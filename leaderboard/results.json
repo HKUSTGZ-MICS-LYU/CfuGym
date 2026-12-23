@@ -559,6 +559,71 @@
           }
         }
       }
+    },
+    {
+      "model": "GPT-6.3 Astra",
+      "provider": "OpenAI",
+      "agent": "codex",
+      "language": "spinal",
+      "reasoning_effort": "low",
+      "plan_first": false,
+      "results": {
+        "nettle-sha256": {
+          "status": "passed",
+          "reference_cycles": 13876,
+          "cfu_cycles": 379,
+          "num_cells": 14549,
+          "usage": {
+            "input_tokens": 1252903,
+            "cached_input_tokens": 1217648,
+            "output_tokens": 7027
+          }
+        },
+        "tarfind": {
+          "status": "passed",
+          "reference_cycles": 5676,
+          "cfu_cycles": 1160,
+          "num_cells": 3012,
+          "usage": {
+            "input_tokens": 1100153,
+            "cached_input_tokens": 1068124,
+            "output_tokens": 5792
+          }
+        },
+        "wikisort": {
+          "status": "passed",
+          "reference_cycles": 2011625,
+          "cfu_cycles": 27150,
+          "num_cells": 51716,
+          "usage": {
+            "input_tokens": 8955315,
+            "cached_input_tokens": 8863530,
+            "output_tokens": 27483
+          }
+        },
+        "xgboost": {
+          "status": "passed",
+          "reference_cycles": 11243354,
+          "cfu_cycles": 64710,
+          "num_cells": 79798,
+          "usage": {
+            "input_tokens": 5816819,
+            "cached_input_tokens": 5754405,
+            "output_tokens": 17387
+          }
+        },
+        "picojpeg": {
+          "status": "passed",
+          "reference_cycles": 2348865,
+          "cfu_cycles": 195699,
+          "num_cells": 30272,
+          "usage": {
+            "input_tokens": 9786679,
+            "cached_input_tokens": 9669811,
+            "output_tokens": 30308
+          }
+        }
+      }
     }
   ],
   "full": [
