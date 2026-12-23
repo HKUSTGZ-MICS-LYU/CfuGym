@@ -66,7 +66,7 @@ const taskHeaders = {
 };
 const pages = {
   leaderboard: ['CFU Leaderboard', 'Evaluating AI agents on RISC‑V hardware–software co-design.'],
-  benchmarks: ['Benchmarks', 'Compare per-task results across the Embench suite.'],
+  benchmarks: ['Benchmarks', 'Compare per-task results across the Embench and TFLM suites.'],
   methodology: ['Methodology', 'How single-submit designs are evaluated, scored and ranked.']
 };
 const ruleState = {};
@@ -79,7 +79,8 @@ for (const id of board.rule_order) {
   };
 }
 let page = 'leaderboard';
-const label = key => key === 'full' ? 'Full' : 'Mini';
+const presetLabels = {full: 'Embench-Full', mini: 'Embench-Mini', tflm: 'TFLM-Full', 'tflm-mini': 'TFLM-Mini'};
+const label = key => presetLabels[key] ?? key;
 const columnsFor = ruleId => columnsByRule[board.rules[ruleId].kind];
 const suiteFor = ruleId => board.rules[ruleId].suites[ruleState[ruleId].preset];
 function statusLabel(status) {

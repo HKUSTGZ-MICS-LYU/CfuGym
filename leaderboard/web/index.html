@@ -72,8 +72,8 @@
       <div class="formula" id="vivado-formula">100 × max(0, 1 − 1 / effective_speedup) / (1 + area_score / 10)</div>
       <p>SoC frequency is estimated from the post-route setup slack at the target clock: <code>Fmax = 1000 / (1000 / Ftarget − setup_slack_ns)</code> in MHz. This is timing-derived headroom, not a measured Fmax. Effective speedup multiplies the cycle speedup by a capped frequency gain: <code>S_eff = (reference_cycles / cfu_cycles) × min(Fmax / Fref, <span id="fmax-cap">110%</span>)</code>. <code>Fref</code> is the reviewed reference frequency when supplied, otherwise the cached baseline Fmax for the same part and target clock (falling back to the target frequency). A passed Vivado entry must have nonnegative setup and hold slack and closed implementation evidence.</p>
       <p>Area Score is one weighted CFU post-route utilization number: <code>100 × Σ(weight × used / capacity)</code>, where <span id="area-weights"></span>. The fixed capacity basis is <span id="part-capacities"></span>. Lower is better; auxiliary resource rows are not added again when LUT and BRAM36 tiles already account for them. A task score halves at Area Score <span id="area-half">10</span>. Failed, timed-out, invalid or missing submissions earn zero.</p>
-      <h2>Full and Mini</h2>
-      <p>Full averages all 19 scores equally. Mini averages five scores using historical stratum weights: <span id="weights"></span>. Weights affect only the score, not costs or pass counts. Ranks are computed separately before filtering.</p>
+      <h2>Benchmark presets</h2>
+      <p><strong>Embench-Full</strong> averages all 19 Embench scores equally. <strong>Embench-Mini</strong> averages five Embench scores using historical stratum weights: <span id="weights"></span>. <strong>TFLM-Full</strong> averages all 15 TFLM scores equally. <strong>TFLM-Mini</strong> averages five TFLM scores equally. Weights affect only the score, not costs or pass counts. Ranks are computed separately before filtering.</p>
       <p>Pass@1 shows passes out of all tasks. Naive Yosys shows the geometric mean speedup and median Yosys cells; Vivado shows median Fmax and Area Score, with effective speedup as the geometric mean across passed tasks. Neither a score nor a resource summary alone measures coverage.</p>
       <p>By default each model shows only its highest-scoring variant across provider, reasoning effort and plan settings. Use the variant toggle beside a model or <strong>Show all variants</strong> to expand every configuration; the benchmarks matrix uses the same selection. Ranks remain those of the full eligible configuration set before filtering or collapsing.</p>
       <h2>Inference costs and tokens</h2>
@@ -83,7 +83,7 @@
     </section>
     <noscript>Enable JavaScript to view the interactive results.</noscript>
   </main>
-  <footer class="wrap"><span>CfuGym-Bench · Embench</span><span>Single submit · v1.0</span></footer>
+  <footer class="wrap"><span>CfuGym-Bench · Embench + TFLM</span><span>Single submit · v1.0</span></footer>
   <dialog id="detail" aria-labelledby="detail-name"><div class="dialog-head"><div id="identity"></div><button id="close" aria-label="Close details"><i data-icon="close"></i></button></div><div id="breakdown"></div></dialog>
 </body>
 </html>

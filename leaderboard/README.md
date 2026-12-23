@@ -89,9 +89,11 @@ one baseline matching `(part, target_frequency_mhz)` is used automatically.
 ## Add reviewed summaries
 
 Use `leaderboard/results.json` with `naive_yosys` and/or `vivado`, each containing
-`full` and/or `mini` arrays. An omitted rule or suite remains empty. Legacy input
-with top-level `full`/`mini` arrays is accepted as `naive_yosys`. Each array item
-has this shape (only one task shown; all tasks in the [preset](../cfubench/embench.py)
+any of the `full`, `mini`, `tflm` and `tflm-mini` preset arrays. The UI labels
+them **Embench-Full**, **Embench-Mini**, **TFLM-Full** and **TFLM-Mini**
+respectively. An omitted rule or preset remains empty. Legacy input with
+top-level preset arrays is accepted as `naive_yosys`. Each array item has this
+shape (only one task shown; all tasks in the [preset](../cfubench/embench.py)
 are required):
 
 ```json
