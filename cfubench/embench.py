@@ -5,7 +5,7 @@ import math
 from pathlib import Path
 import re
 
-from agents.cfu_design_agent.benchmark import embench, embench_patchers
+from agents.cfu_design_agent.benchmark import embench, embench_patchers, tflm
 from agents.cfu_design_agent.flow import gates
 from agents.cfu_design_agent.runtime import cost_budget, source_visibility, tools, vivado
 
@@ -15,6 +15,8 @@ TASKS = (
     'md5sum', 'nettle-aes', 'nettle-sha256', 'nsichneu', 'picojpeg', 'qrduino',
     'sglib-combined', 'slre', 'statemate', 'tarfind', 'ud', 'wikisort', 'xgboost',
 )
+TFLM_TASKS = tflm.TASKS
+ALL_TASKS = TASKS + TFLM_TASKS
 LANGUAGES = ('spinal', 'verilog', 'amaranth')
 BACKENDS = ('yosys', 'vivado')
 TEMPLATE = 'skills/cfu-designer/assets/templates/cfu_intrinsics.h'
@@ -47,6 +49,8 @@ MINI_TASKS = tuple(MINI_WEIGHTS)
 PRESETS = {
     'full': {'tasks': TASKS, 'weights': None},
     'mini': {'tasks': MINI_TASKS, 'weights': MINI_WEIGHTS},
+    'tflm': {'tasks': TFLM_TASKS, 'weights': None},
+    'tflm-mini': {'tasks': tflm.MINI, 'weights': None},
 }
 
 
@@ -68,7 +72,7 @@ def check_suite():
     if found != set(TASKS):
         raise ValueError(f'Embench suite mismatch: {sorted(found ^ set(TASKS))}; check the pinned submodule')
     for name, preset in PRESETS.items():
-        unknown = set(preset['tasks']) - set(TASKS)
+        unknown = set(preset['tasks']) - set(ALL_TASKS)
         if unknown:
             raise ValueError(f'preset {name} references unknown tasks: {sorted(unknown)}')
 
@@ -85,7 +89,7 @@ class Task:
     vivado_threads: int = 4
 
     def __post_init__(self):
-        if self.name not in TASKS or self.hw_lang not in LANGUAGES or self.cost_backend not in BACKENDS:
+        if self.name not in ALL_TASKS or self.hw_lang not in LANGUAGES or self.cost_backend not in BACKENDS:
             raise ValueError('unknown Embench task, language or cost backend')
         if not re.fullmatch('[a-zA-Z0-9][a-zA-Z0-9_-]*', self.fpga_part):
             raise ValueError('invalid FPGA part name')
@@ -105,8 +109,9 @@ class Task:
         private = {f'src/{k}': v for k, v in patched.sources.items()}
         # huffbench moves its oracle to a private driver; export only its public header.
         headers = {f'support/{k}': v for k, v in patched.support_files.items() if k.endswith('.h')}
-        for folder, prefix in [(embench.benchmark_dir(self.name, ROOT), 'src'),
-                               (f'{embench.EMBENCH_ROOT}/support', 'support'),
+        for path in embench.benchmark_headers(ROOT, self.name):
+            headers[f'src/{path.name}'] = path.read_text(errors='replace')
+        for folder, prefix in [(f'{embench.EMBENCH_ROOT}/support', 'support'),
                                (embench.BOARD_ROOT, 'board')]:
             for path in sorted((ROOT / folder).glob('*.h')):
                 headers[f'{prefix}/{path.name}'] = path.read_text(errors='replace')

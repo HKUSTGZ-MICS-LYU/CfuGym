@@ -23,7 +23,7 @@ import os
 import re
 from pathlib import Path
 
-from . import cfu_execution, embench_integrity, embench_patchers
+from . import cfu_execution, embench_integrity, embench_patchers, tflm
 from .embench_instrument import find_definition_brace
 from .profile_lines import profile_lines
 from ..runtime.tools import RepoToolbox, embench_cfu_rel
@@ -174,6 +174,17 @@ def benchmark_source_files(workdir: Path, name: str) -> list[str]:
     return sorted(str(p.relative_to(workdir)) for p in root.glob("*.c"))
 
 
+def benchmark_headers(workdir: Path, name: str) -> list[Path]:
+    """Same flat, protected src/ header set for solver and grader."""
+    headers = sorted((workdir / benchmark_dir(name, workdir)).glob('*.h'))
+    if name in tflm.TASKS:
+        shared = ('tflm_cases.h', *tflm.EXTRA_HEADERS[name])
+        if any(path.name in shared for path in headers):
+            raise ValueError(f'{name}: local header shadows shared TFLM header')
+        headers.extend(workdir / tflm.COMMON / filename for filename in shared)
+    return headers
+
+
 def has_real_verification(text: str) -> bool:
     """True unless verify_benchmark() is a stub that always returns -1."""
     brace = find_definition_brace(text, "verify_benchmark")
@@ -318,10 +329,9 @@ def prepare_embench_benchmark(toolbox: RepoToolbox, spec: dict) -> dict:
     patched = embench_patchers.apply_benchmark_patches(name, source_texts)
     source_texts = patched.sources
     notes.extend(patched.notes)
-    source_root = toolbox.workdir / benchmark_dir(name, toolbox.workdir)
     header_texts = {
         path.name: toolbox.read_text(str(path.relative_to(toolbox.workdir)), limit=2_000_000)
-        for path in sorted(source_root.glob("*.h"))
+        for path in benchmark_headers(toolbox.workdir, name)
     }
     support_texts = {
         fname: toolbox.read_text(f"{EMBENCH_ROOT}/support/{fname}", limit=2_000_000)

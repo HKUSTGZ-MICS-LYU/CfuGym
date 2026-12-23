@@ -54,6 +54,7 @@ read:
   - "benchmarks/embench-iot/support/**"
   # Custom workloads with the Embench benchmark interface (read-only sources).
   - "benchmarks/custom/src/**"
+  - "benchmarks/adapters/tflm/common/*.h"
   # Agent inputs: the policy and ISA spec, worked examples, methodology.
   - "agents/specs/**"
   - "agents/examples/**"

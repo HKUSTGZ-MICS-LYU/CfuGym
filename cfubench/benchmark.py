@@ -94,7 +94,7 @@ def select_tasks(args) -> tuple[str | None, list[str], dict | None]:
             name = raw.strip()
             if not name:
                 raise ValueError("empty task in --tasks")
-            if name not in embench.TASKS:
+            if name not in embench.ALL_TASKS:
                 raise ValueError(f"unknown Embench task: {name}")
             if name in selected:
                 raise ValueError(f"duplicate task in --tasks: {name}")

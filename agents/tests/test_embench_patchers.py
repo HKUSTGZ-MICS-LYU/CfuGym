@@ -16,7 +16,7 @@ import unittest
 
 import yaml
 
-from agents.cfu_design_agent.benchmark import embench, embench_integrity as integrity
+from agents.cfu_design_agent.benchmark import embench, embench_integrity as integrity, tflm
 from agents.cfu_design_agent.benchmark import embench_patchers as patchers
 from agents.cfu_design_agent.runtime.policy import load_policy
 from agents.cfu_design_agent.runtime.tools import RepoToolbox
@@ -452,6 +452,34 @@ class SetupIsolationPatchersTest(unittest.TestCase):
                     ran = subprocess.run([str(root / "bench")], capture_output=True, text=True, timeout=10, check=False)
                     self.assertEqual(ran.returncode, 0, f"{name} verify_benchmark failed")
 
+    @unittest.skipUnless(shutil.which('gcc'), 'native GCC not installed')
+    def test_fc_rejects_corrupted_output_or_inputs(self):
+        folder = REPO_ROOT / embench.benchmark_dir('tflm-fc-int8')
+        driver = '''
+        #include "fc.c"
+        int main(void) {
+          initialise_benchmark();
+          if (!verify_benchmark(benchmark())) return 1;
+          for (unsigned i = 0; i < CASES; ++i) {
+            int last = shapes[i].batches * shapes[i].outputs - 1;
+            output[i][last] ^= 1;
+            if (verify_benchmark(0)) return 2;
+            output[i][last] ^= 1;
+            data[i].w[0] ^= 1;
+            if (verify_benchmark(0)) return 3;
+            initialise_benchmark();
+            if (!verify_benchmark(0)) return 4;
+          }
+          return 0;
+        }
+        '''
+        with tempfile.TemporaryDirectory() as tmp:
+            exe = Path(tmp) / 'verify'
+            subprocess.run(['gcc', '-std=gnu11', '-O2', '-I', folder, '-I', REPO_ROOT / tflm.COMMON,
+                            '-x', 'c', '-', '-o', exe],
+                           input=driver, text=True, check=True, timeout=20)
+            subprocess.run([exe], check=True, timeout=10)
+
     def test_custom_benchmarks_verify_natively_without_timed_digest(self) -> None:
         compiler = shutil.which("gcc")
         if not compiler:
@@ -461,6 +489,8 @@ class SetupIsolationPatchersTest(unittest.TestCase):
                 patched = patchers.apply_benchmark_patches(name, _sources(name))
                 with tempfile.TemporaryDirectory(prefix=f"custom-verify-{name}-") as tmp:
                     root = Path(tmp)
+                    for header in embench.benchmark_headers(REPO_ROOT, name):
+                        shutil.copyfile(header, root / header.name)
                     support = root / "support"
                     support.mkdir()
                     for fname in ("support.h", "beebsc.h", "beebsc.c"):
@@ -468,15 +498,33 @@ class SetupIsolationPatchersTest(unittest.TestCase):
                     c_files = []
                     for fname, text in patched.sources.items():
                         path = root / fname
+                        if name in tflm.TASKS:
+                            # Probe each case inside the TU: output buffers have
+                            # internal linkage and must not become a public ABI.
+                            text += '''
+int reject_bad_tensors(void) {
+  if (verify_benchmark(1)) return 0;
+  for (unsigned i = 0; i < TFLM_COUNT(output); ++i) {
+    output[i][0] ^= 1;
+    if (verify_benchmark(0)) return 0;
+    output[i][0] ^= 1;
+  }
+  return verify_benchmark(0);
+}
+'''
                         path.write_text(text)
                         c_files.append(str(path))
                     driver = root / "driver.c"
+                    check = 'verify_benchmark(r)'
+                    if name in tflm.TASKS:
+                        check += ' && reject_bad_tensors()'
                     driver.write_text(
                         '#include "support.h"\n'
+                        'int reject_bad_tensors(void);\n'
                         'int main(void) {\n'
                         '  initialise_benchmark();\n'
                         '  int r = benchmark();\n'
-                        '  return verify_benchmark(r) ? 0 : 1;\n'
+                        f'  return {check} ? 0 : 1;\n'
                         '}\n'
                     )
                     cmd = [

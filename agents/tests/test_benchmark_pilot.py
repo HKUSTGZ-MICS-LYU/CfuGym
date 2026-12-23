@@ -79,6 +79,34 @@ class PilotTest(unittest.TestCase):
         self.assertEqual(mini['tasks'], list(embench.MINI_TASKS))
         self.assertEqual(mini['weights'], embench.MINI_WEIGHTS)
 
+    def test_tflm_preset_uses_existing_public_view_and_profile(self):
+        from agents.cfu_design_agent.benchmark import embench_instrument
+        from cfubench import benchmark
+
+        tasks = embench.preset_tasks('tflm')
+        mini = embench.preset_tasks('tflm-mini')
+        self.assertEqual(len(set(tasks)), 15)
+        self.assertEqual(mini, ('tflm-fc-w4a8', 'tflm-dwconv3x3-int8', 'tflm-bmm-qk-int8',
+                                'tflm-softmax-int8', 'tflm-rfft-int16'))
+        self.assertTrue(set(mini) < set(tasks))
+        self.assertTrue(set(tasks).isdisjoint(embench.preset_tasks('full')))
+        for preset, names in [('tflm', tasks), ('tflm-mini', mini)]:
+            for flags in (['--preset', preset], ['--tasks', ','.join(names)]):
+                args = cli.parser().parse_args(['benchmark', *flags])
+                self.assertEqual(benchmark.select_tasks(args)[1:], (list(names), None))
+        for name in tasks:
+            with self.subTest(name=name):
+                private, headers = embench.Task(name, 'verilog', 'yosys').sources()
+                self.assertIn('src/tflm_cases.h', headers)
+                public = embench.public_view(private)
+                sources = {k: v for k, v in private.items() if k.endswith('.c')}
+                self.assertTrue(any(source_visibility.MARKER in public[k] for k in sources))
+                for key, source in sources.items():
+                    self.assertEqual(embench.restore_source(source, public[key]), source)
+                plan = embench_instrument.default_plan(sources)
+                self.assertTrue(any(p['kind'] == 'function' and 'benchmark' not in p['function']
+                                    and p['function'] not in ('warm_caches', 'generate') for p in plan))
+
     def test_run_and_grade_seals_then_grades_in_one_command(self):
         platform = self.base / 'platform'
         platform.mkdir()

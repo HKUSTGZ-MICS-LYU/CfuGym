@@ -15,6 +15,54 @@
 | How do we expose the real CPU/SoC and SpinalHDL sources safely? | [07 · Platform mounts](07-platform-mounts.md) — sanitized platform snapshots, toolchains, self-test versus official grading |
 | How do we add Claude Code, Codex and DSH headless? | [10 · More agents plan](10-more-agents-plan.md) — adapter boundary, per-CLI recipes, proxy/image work and staged verification |
 
+## Native reference checks (not scored tasks)
+
+From the checkout, with Git and native C99/C++17 compilers (`cc`, `c++`):
+
+```sh
+git submodule update --init --depth 1 -- benchmarks/tflite-micro benchmarks/PQClean
+python3 -m cfubench host-check
+```
+
+Use `--suite tflm` or `--suite pqclean` to check just one clean submodule at its
+indexed revision. Run only in a trusted checkout: this builds and runs upstream
+code locally in a temporary directory, not in the candidate sandbox.
+
+- TFLM: check all [15 public workloads](tflm.md) using a C++17 compiler and
+  an ELF linker with `--gc-sections`. Twelve compare to upstream kernels;
+  the three derived tasks use independent mathematical references.
+- PQClean: the archived ML-KEM-768 clean implementation's deterministic KAT
+  checks key generation, encapsulation and decapsulation together. Compare the
+  transcript SHA-256 with upstream metadata. Test RNG and keys are not for deployment.
+
+`host-check` is not a timing run. For FC it also compares the target corpus and
+32 additional deterministic random shapes against upstream `FullyConnectedPerChannel`.
+
+## TFLM-15 on RV32
+
+```sh
+python3 -m cfubench list --preset tflm
+python3 -m cfubench check-baseline --preset tflm-mini --hw-lang verilog --cost-backend yosys
+python3 -m cfubench prepare --task tflm-fc-int8 --hw-lang verilog --cost-backend yosys
+```
+
+The baseline command needs the [pilot](pilot.md) Docker toolchain image. The
+`benchmark` command accepts `--preset tflm`, `--preset tflm-mini` or an explicit
+list such as `--tasks tflm-fc-int8,tflm-bmm-qk-int8`. `mini` and `full` retain
+the original Embench selections. PQClean is still host-only.
+
+For example, the [FC case table](../benchmarks/custom/src/tflm-fc-int8/fc_cases.h)
+sets `(batch, input depth, output depth)`, offsets and one public seed per case.
+Inputs, symmetric weights, biases and per-channel shifts come from a fixed-width
+LCG before timing. The RV32 [scalar port](../benchmarks/custom/src/tflm-fc-int8/fc.c)
+uses Q31 multiplier `2^30` with single rounding. One cold call covers **all**
+shapes, including the odd-depth tail. Measure the ratio of whole-call reference
+and candidate cycles; never use instrumented profile cycles as the baseline.
+After timing, the standard masked verifier regenerates the inputs, checks they
+were preserved and compares each output using a 64-bit calculation. These are
+public replay cases, not hidden inputs. Changing the table changes the workload;
+rerun host checks and rebaseline before comparing designs.
+
 ## Submission lifecycle
 
 ```text

@@ -23,3 +23,9 @@
 [submodule "benchmarks/PolyBenchC"]
 	path = benchmarks/PolyBenchC
 	url = git@github.com:ferrandi/PolyBenchC.git
+[submodule "benchmarks/tflite-micro"]
+	path = benchmarks/tflite-micro
+	url = https://github.com/tensorflow/tflite-micro.git
+[submodule "benchmarks/PQClean"]
+	path = benchmarks/PQClean
+	url = https://github.com/PQClean/PQClean.git

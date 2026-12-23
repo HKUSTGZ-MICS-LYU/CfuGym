@@ -1,4 +1,4 @@
-"""python -m cfubench: local Embench co-design pilot."""
+"""Local Embench co-design pilot and host reference checks."""
 
 import argparse
 from contextlib import contextmanager
@@ -19,7 +19,9 @@ from . import broker, embench, llm_config, llm_proxy, opencode, platform_snapsho
 def parser():
     cli = argparse.ArgumentParser(prog='cfubench', description=__doc__)
     sub = cli.add_subparsers(dest='command', required=True)
-    list_cmd = sub.add_parser('list', help='check and list the 19 Embench tasks')
+    host = sub.add_parser('host-check', help='check native references, not CFU performance')
+    host.add_argument('--suite', choices=('tflm', 'pqclean', 'all'), default='all')
+    list_cmd = sub.add_parser('list', help='list Embench tasks and available presets (including TFLM)')
     list_cmd.add_argument('--preset', choices=tuple(embench.PRESETS), default=None,
                           help='list one benchmark preset instead of the full suite')
     for action in ('prepare', 'run', 'run-and-grade'):
@@ -29,7 +31,7 @@ def parser():
             'run-and-grade': 'run OpenCode, seal and grade in a Zone B container',
         }[action]
         cmd = sub.add_parser(action, help=help_text)
-        cmd.add_argument('--task', required=True, choices=embench.TASKS)
+        cmd.add_argument('--task', required=True, choices=embench.ALL_TASKS)
         cmd.add_argument('--hw-lang', choices=embench.LANGUAGES, default='spinal')
         cmd.add_argument('--cost-backend', choices=embench.BACKENDS, default='yosys')
         cmd.add_argument('--fpga-part', default=embench.Task.fpga_part)
@@ -74,7 +76,7 @@ def parser():
         'benchmark', help='run a benchmark preset in parallel with live progress and a summary'
     )
     selection = bench.add_mutually_exclusive_group()
-    selection.add_argument('--preset', choices=('full', 'mini'), default=None,
+    selection.add_argument('--preset', choices=tuple(embench.PRESETS), default=None,
                            help='benchmark preset (default: mini)')
     selection.add_argument('--tasks', default=None,
                            help='comma-separated task names (overrides the preset)')
@@ -122,7 +124,7 @@ def parser():
         'check-baseline', help='run no-LLM reference build and simulation checks'
     )
     baseline_selection = baseline.add_mutually_exclusive_group()
-    baseline_selection.add_argument('--preset', choices=('full', 'mini'), default=None,
+    baseline_selection.add_argument('--preset', choices=tuple(embench.PRESETS), default=None,
                                     help='benchmark preset (default: mini)')
     baseline_selection.add_argument('--tasks', default=None,
                                     help='comma-separated task names (overrides the preset)')
@@ -140,7 +142,7 @@ def parser():
     baseline.add_argument('--timeout', type=int, default=600,
                           help='per-reference-step timeout in seconds (default 600)')
     cmd = sub.add_parser('repair', help='opt-in multi-round repair/optimize track with bounded J feedback')
-    cmd.add_argument('--task', required=True, choices=embench.TASKS)
+    cmd.add_argument('--task', required=True, choices=embench.ALL_TASKS)
     cmd.add_argument('--hw-lang', choices=embench.LANGUAGES, default='spinal')
     cmd.add_argument('--cost-backend', choices=embench.BACKENDS, default='yosys')
     cmd.add_argument('--fpga-part', default=embench.Task.fpga_part)
@@ -330,6 +332,9 @@ def grade_environment(args):
 
 
 def dispatch(args):
+    if args.command == 'host-check':
+        from . import host_checks
+        return host_checks.run(args.suite)
     if args.command == 'list':
         embench.check_suite()
         result = {'languages': embench.LANGUAGES, 'backends': embench.BACKENDS}
