@@ -715,6 +715,225 @@
           }
         }
       }
+    },
+    {
+      "model": "DeepSeek V4.1 Flash-1214",
+      "provider": "DeepSeek",
+      "agent": "opencode",
+      "language": "spinal",
+      "reasoning_effort": "high",
+      "plan_first": false,
+      "results": {
+        "aha-mont64": {
+          "status": "passed",
+          "reference_cycles": 18944,
+          "cfu_cycles": 3002,
+          "num_cells": 10128,
+          "usage": {
+            "input_tokens": 5370119,
+            "cached_input_tokens": 5223552,
+            "output_tokens": 78880
+          }
+        },
+        "crc32": {
+          "status": "passed",
+          "reference_cycles": 38022,
+          "cfu_cycles": 721,
+          "num_cells": 7799,
+          "usage": {
+            "input_tokens": 5699571,
+            "cached_input_tokens": 5448704,
+            "output_tokens": 58195
+          }
+        },
+        "depthconv": {
+          "status": "passed",
+          "reference_cycles": 23810,
+          "cfu_cycles": 7265,
+          "num_cells": 20308,
+          "usage": {
+            "input_tokens": 6845692,
+            "cached_input_tokens": 6538880,
+            "output_tokens": 81263
+          }
+        },
+        "edn": {
+          "status": "passed",
+          "reference_cycles": 96104,
+          "cfu_cycles": 18856,
+          "num_cells": 83623,
+          "usage": {
+            "input_tokens": 8535156,
+            "cached_input_tokens": 8208384,
+            "output_tokens": 201186
+          }
+        },
+        "huffbench": {
+          "status": "passed",
+          "reference_cycles": 758687,
+          "cfu_cycles": 170374,
+          "num_cells": 23618,
+          "usage": {
+            "input_tokens": 5854852,
+            "cached_input_tokens": 5633792,
+            "output_tokens": 116830
+          }
+        },
+        "matmult-int": {
+          "status": "passed",
+          "reference_cycles": 197457,
+          "cfu_cycles": 4789,
+          "num_cells": 71360,
+          "usage": {
+            "input_tokens": 4451654,
+            "cached_input_tokens": 4360960,
+            "output_tokens": 71436
+          }
+        },
+        "md5sum": {
+          "status": "passed",
+          "reference_cycles": 115375,
+          "cfu_cycles": 4689,
+          "num_cells": 9987,
+          "usage": {
+            "input_tokens": 8583121,
+            "cached_input_tokens": 8284416,
+            "output_tokens": 83823
+          }
+        },
+        "nettle-aes": {
+          "status": "passed",
+          "reference_cycles": 79765,
+          "cfu_cycles": 23557,
+          "num_cells": 26385,
+          "usage": {
+            "input_tokens": 8618447,
+            "cached_input_tokens": 8258048,
+            "output_tokens": 101945
+          }
+        },
+        "nettle-sha256": {
+          "status": "passed",
+          "reference_cycles": 13876,
+          "cfu_cycles": 3590,
+          "num_cells": 17255,
+          "usage": {
+            "input_tokens": 5716834,
+            "cached_input_tokens": 5502336,
+            "output_tokens": 92693
+          }
+        },
+        "nsichneu": {
+          "status": "passed",
+          "reference_cycles": 5977,
+          "cfu_cycles": 218,
+          "num_cells": 7501,
+          "usage": {
+            "input_tokens": 7747323,
+            "cached_input_tokens": 7499392,
+            "output_tokens": 104843
+          }
+        },
+        "picojpeg": {
+          "status": "passed",
+          "reference_cycles": 2348865,
+          "cfu_cycles": 1728752,
+          "num_cells": 17976,
+          "usage": {
+            "input_tokens": 12100305,
+            "cached_input_tokens": 11665792,
+            "output_tokens": 149325
+          }
+        },
+        "qrduino": {
+          "status": "passed",
+          "reference_cycles": 1877561,
+          "cfu_cycles": 381365,
+          "num_cells": 7854,
+          "usage": {
+            "input_tokens": 11504012,
+            "cached_input_tokens": 11063296,
+            "output_tokens": 228979
+          }
+        },
+        "sglib-combined": {
+          "status": "passed",
+          "reference_cycles": 288932,
+          "cfu_cycles": 13275,
+          "num_cells": 55157,
+          "usage": {
+            "input_tokens": 7359167,
+            "cached_input_tokens": 7024256,
+            "output_tokens": 99697
+          }
+        },
+        "slre": {
+          "status": "passed",
+          "reference_cycles": 78196,
+          "cfu_cycles": 12019,
+          "num_cells": 25033,
+          "usage": {
+            "input_tokens": 11942819,
+            "cached_input_tokens": 11539456,
+            "output_tokens": 196551
+          }
+        },
+        "statemate": {
+          "status": "passed",
+          "reference_cycles": 4298,
+          "cfu_cycles": 2737,
+          "num_cells": 5520,
+          "usage": {
+            "input_tokens": 9653470,
+            "cached_input_tokens": 9393536,
+            "output_tokens": 81943
+          }
+        },
+        "tarfind": {
+          "status": "passed",
+          "reference_cycles": 5676,
+          "cfu_cycles": 1192,
+          "num_cells": 11428,
+          "usage": {
+            "input_tokens": 8065814,
+            "cached_input_tokens": 7699456,
+            "output_tokens": 73194
+          }
+        },
+        "ud": {
+          "status": "passed",
+          "reference_cycles": 1756,
+          "cfu_cycles": 657,
+          "num_cells": 51080,
+          "usage": {
+            "input_tokens": 4777276,
+            "cached_input_tokens": 4625920,
+            "output_tokens": 102934
+          }
+        },
+        "wikisort": {
+          "status": "passed",
+          "reference_cycles": 2011625,
+          "cfu_cycles": 42042,
+          "num_cells": 80058,
+          "usage": {
+            "input_tokens": 4890644,
+            "cached_input_tokens": 4804608,
+            "output_tokens": 78802
+          }
+        },
+        "xgboost": {
+          "status": "passed",
+          "reference_cycles": 11243354,
+          "cfu_cycles": 1154461,
+          "num_cells": 13092,
+          "usage": {
+            "input_tokens": 7238404,
+            "cached_input_tokens": 6717824,
+            "output_tokens": 104823
+          }
+        }
+      }
     }
   ]
 }
