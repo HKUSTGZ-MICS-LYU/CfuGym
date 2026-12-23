@@ -1062,5 +1062,69 @@
         }
       }
     }
+  ],
+  "tflm-mini": [
+    {
+      "model": "DeepSeek V4.1 Flash-1214",
+      "provider": "DeepSeek",
+      "agent": "opencode",
+      "language": "spinal",
+      "reasoning_effort": "high",
+      "plan_first": false,
+      "results": {
+        "tflm-fc-w4a8": {
+          "status": "passed",
+          "reference_cycles": 426928,
+          "cfu_cycles": 67688,
+          "num_cells": 23765,
+          "usage": {
+            "input_tokens": 3031848,
+            "cached_input_tokens": 2913920,
+            "output_tokens": 96783
+          }
+        },
+        "tflm-dwconv3x3-int8": {
+          "status": "timeout",
+          "usage": {
+            "input_tokens": 13667289,
+            "cached_input_tokens": 13065600,
+            "output_tokens": 278850
+          }
+        },
+        "tflm-bmm-qk-int8": {
+          "status": "passed",
+          "reference_cycles": 142318,
+          "cfu_cycles": 60210,
+          "num_cells": 20272,
+          "usage": {
+            "input_tokens": 7325165,
+            "cached_input_tokens": 7010944,
+            "output_tokens": 84200
+          }
+        },
+        "tflm-softmax-int8": {
+          "status": "passed",
+          "reference_cycles": 96432,
+          "cfu_cycles": 28004,
+          "num_cells": 17514,
+          "usage": {
+            "input_tokens": 6319742,
+            "cached_input_tokens": 6000640,
+            "output_tokens": 65122
+          }
+        },
+        "tflm-rfft-int16": {
+          "status": "passed",
+          "reference_cycles": 74706,
+          "cfu_cycles": 2237,
+          "num_cells": 79868,
+          "usage": {
+            "input_tokens": 6056539,
+            "cached_input_tokens": 5823360,
+            "output_tokens": 97204
+          }
+        }
+      }
+    }
   ]
 }
