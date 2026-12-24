@@ -77,6 +77,22 @@ class PlatformImageTest(unittest.TestCase):
             argv,
         )
 
+    def test_sandboxes_pass_the_task_cost_backend(self):
+        (self.base / "run/task.json").write_text(
+            json.dumps({"task": {"cost_backend": "yosys"}}), encoding="utf-8"
+        )
+        docker_argv = opencode.docker_sandbox(
+            self.base / "run", str(self.binary), image="img", container_name="c",
+        )
+        self.assertIn("CFUBENCH_COST_BACKEND=yosys", docker_argv)
+        with mock.patch.object(opencode.shutil, "which", side_effect=lambda name: (
+                str(self.binary) if name == self.binary.name else "/usr/bin/bwrap")):
+            bwrap_argv = opencode.sandbox(self.work, str(self.binary))
+        self.assertIn("CFUBENCH_COST_BACKEND", bwrap_argv)
+        self.assertEqual(
+            bwrap_argv[bwrap_argv.index("CFUBENCH_COST_BACKEND") + 1], "yosys"
+        )
+
     def test_run_image_records_digest_and_uses_scratch_selftest_contract(self):
         platform = self.base / "platform"
         platform.mkdir()

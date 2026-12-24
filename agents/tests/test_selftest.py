@@ -2,6 +2,8 @@
 
 import importlib.machinery
 import importlib.util
+import contextlib
+import io
 import json
 import os
 from pathlib import Path
@@ -223,6 +225,13 @@ class SelftestModesTest(unittest.TestCase):
         self.assertEqual(result["ff"], 30)
         self.assertEqual(result["dsp"], 1)
         self.assertEqual(result["logic_depth"], 17)
+
+    def test_timing_mode_is_rejected_for_yosys_tasks(self):
+        with mock.patch.dict(os.environ, {"CFUBENCH_COST_BACKEND": "yosys"}):
+            with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+                self.mod.main([
+                    "--task", "crc32", "--hw-lang", "spinal", "--mode", "timing",
+                ])
 
 
 if __name__ == "__main__":

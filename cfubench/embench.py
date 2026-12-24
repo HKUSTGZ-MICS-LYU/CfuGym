@@ -225,18 +225,16 @@ class Task:
                 'nettle-sha256 4, tarfind 5, wikisort 3, xgboost 5, picojpeg 2; TFLM-Mini: equal). '
                 'Non-passed runs score 0; time, token and cost budgets do not enter CFU Score.'
             )
-        timing_tools = (
-            '- Timing probes are diagnostic, not official grading: `selftest --mode timing` '
-            'generates CFU RTL and reports a Yosys synth_xilinx structural estimate '
-            '(LUT/FF/BRAM/DSP and generic logic depth; no placement, routing, hold, or ns).'
-        )
+        timing_tools = ''
         if self.cost_backend == 'vivado':
-            timing_tools += (
-                ' After generating RTL, one `bench timing` call may request a host Vivado '
+            timing_tools = (
+                '- Timing probes are diagnostic, not official grading: `selftest --mode timing` '
+                'generates CFU RTL and reports a Yosys synth_xilinx structural estimate '
+                '(LUT/FF/BRAM/DSP and generic logic depth; no placement, routing, hold, or ns). '
+                'After generating RTL, one `bench timing` call may request a host Vivado '
                 'out-of-context probe (CFU-internal setup/hold and area only; use before the '
-                'final 600s remain; timeout up to 240s; it does not predict whole-SoC timing/Fmax).'
+                'final 600s remain; timeout up to 240s; it does not predict whole-SoC timing/Fmax).\n'
             )
-        timing_tools += '\n'
         return (
             f'# Embench {self.name} CFU optimization\n\n'
             f'Goal: design and implement a general RISC-V CFU in {self.hw_lang} and its matching C '

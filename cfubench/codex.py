@@ -1011,6 +1011,9 @@ def sandbox(
         "--setenv", "CODEX_HOME", "/home/agent/.codex",
         "--setenv", "PATH", path_env,
     ]
+    backend = opencode._task_cost_backend(Path(work).resolve().parent)
+    if backend:
+        argv += ["--setenv", "CFUBENCH_COST_BACKEND", backend]
     for key, value in (extra_env or {}).items():
         argv += ["--setenv", str(key), str(value)]
     for path in (
@@ -1096,6 +1099,9 @@ def docker_sandbox(
         "--env", "CODEX_HOME=/home/agent/.codex",
         "--env", f"PATH={path_env}",
     ]
+    backend = opencode._task_cost_backend(root)
+    if backend:
+        argv += ["--env", f"CFUBENCH_COST_BACKEND={backend}"]
     if spec.mount_dir is not None:
         argv += [
             "--mount",

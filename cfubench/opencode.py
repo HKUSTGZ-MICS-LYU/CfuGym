@@ -38,6 +38,16 @@ BUILD_PHASE_PROMPT = (
     "once a valid candidate is ready. Do not leave an unsealed candidate when "
     "the budget or timeout is near."
 )
+
+
+def _task_cost_backend(root):
+    try:
+        record = json.loads((Path(root) / 'task.json').read_text(encoding='utf-8'))
+        task = record.get('task') if isinstance(record, dict) else None
+        backend = task.get('cost_backend') if isinstance(task, dict) else None
+    except (OSError, ValueError):
+        return None
+    return backend if backend in ('yosys', 'vivado') else None
 STOP_NUDGE_PROMPT = (
     "You exited without sealing a valid submission via `bench submit`. "
     "The workspace cannot be auto-sealed yet: {reason}. "
@@ -140,6 +150,9 @@ def sandbox(work, binary, *, network=False, config=None, control_socket=None,
             '--setenv', 'PATH', '/opt/cfubench:/usr/local/bin:/usr/bin:/bin',
             '--setenv', 'OPENCODE_DISABLE_AUTOUPDATE', 'true',
             '--setenv', 'OPENCODE_DISABLE_MODELS_FETCH', 'true']
+    backend = _task_cost_backend(Path(work).resolve().parent)
+    if backend:
+        argv += ['--setenv', 'CFUBENCH_COST_BACKEND', backend]
     if home is not None:
         home = Path(home)
         if not home.is_dir():
@@ -249,6 +262,9 @@ def docker_sandbox(root, binary, *, image, container_name, network=False, config
         '--mount', f'type=bind,source={Path(executable).resolve()},target=/opt/opencode,readonly',
         '--env', 'LANG=C.UTF-8',
     ]
+    backend = _task_cost_backend(root)
+    if backend:
+        argv += ['--env', f'CFUBENCH_COST_BACKEND={backend}']
     if config:
         if not config.is_file() or config.suffix != '.json':
             raise ValueError('expected a dedicated OpenCode config file')

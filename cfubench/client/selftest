@@ -859,6 +859,8 @@ def main(argv=None):
         parser.error("--link-workload requires --mode unit")
     if args.with_yosys and args.mode != "hw":
         parser.error("--with-yosys requires --mode hw")
+    if args.mode == "timing" and os.environ.get("CFUBENCH_COST_BACKEND") == "yosys":
+        parser.error("--mode timing is only available for Vivado tasks")
     if not PLATFORM.is_dir() or not (WORK / "design").is_dir():
         parser.error("this helper must run inside the solver image with /platform/repo and /work")
     mode_limits = {

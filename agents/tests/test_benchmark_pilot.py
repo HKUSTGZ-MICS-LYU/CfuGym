@@ -348,9 +348,10 @@ class PilotTest(unittest.TestCase):
             'Task score = `100 × (1 − 1/speedup) / (1 + cells / 100000)`',
             'Embench-Mini: nettle-sha256 4, tarfind 5, wikisort 3, xgboost 5, picojpeg 2',
             'time, token and cost budgets do not enter CFU Score',
-            'selftest --mode timing',
         ):
             self.assertIn(phrase, text)
+        self.assertNotIn('selftest --mode timing', text)
+        self.assertNotIn('bench timing', text)
         vivado = embench.Task('crc32', 'verilog', 'vivado').instruction(
             ['design/AgentCfuVerilog.v', 'src/crc_32.c'],
             scratch='/scratch',
@@ -362,6 +363,7 @@ class PilotTest(unittest.TestCase):
             'effective_speedup = (reference_cycles / cfu_cycles) × min(Fmax / Fref, 1.10)',
             'Area Score = 100 × (0.4×LUT/141000',
             'task score = `100 × max(0, 1 − 1/effective_speedup) / (1 + Area Score / 10)`',
+            'selftest --mode timing',
             'bench timing',
             'timeout up to 240s',
         ):
