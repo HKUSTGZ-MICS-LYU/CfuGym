@@ -836,7 +836,10 @@ def main(argv=None):
     parser.add_argument("--task", required=True, help="Embench task name")
     parser.add_argument("--hw-lang", required=True, choices=("spinal", "verilog", "amaranth"))
     parser.add_argument("--frequency-mhz", type=float, default=100.0)
-    parser.add_argument("--mode", choices=("sw", "unit", "hw", "full", "timing"), default="full")
+    mode_choices = ("sw", "unit", "hw", "full", "timing")
+    if os.environ.get("CFUBENCH_COST_BACKEND") == "yosys":
+        mode_choices = ("sw", "unit", "hw", "full")
+    parser.add_argument("--mode", choices=mode_choices, default="full")
     parser.add_argument("--test", help="unit test source under /scratch/dev_tests (mode unit)")
     parser.add_argument("--link-workload", action="store_true",
                         help="compile /work/src sources into the unit-test ELF")
