@@ -2,6 +2,7 @@
 
 import importlib.machinery
 import importlib.util
+import json
 import os
 from pathlib import Path
 import tempfile
@@ -179,6 +180,49 @@ class SelftestModesTest(unittest.TestCase):
 
     def test_budgeted_timeout_accepts_missing_deadline(self):
         self.assertEqual(self.mod._budgeted_timeout(None, 12), 12.0)
+
+    def test_timing_mode_reports_structural_estimate(self):
+        labels = []
+        self.mod._seed_caches = mock.Mock()
+        self.mod._acquire_lock = mock.Mock(return_value=self.lock)
+        self.mod._stage = mock.Mock(return_value=self.base / "stage/embench_crc32/cfu")
+
+        def fake_run(label, argv, timeout, cwd=None):
+            labels.append(label)
+            if label == "hw":
+                rtl = self.base / "hw_out/rtl"
+                rtl.mkdir(parents=True, exist_ok=True)
+                (rtl / "AgentCfu.v").write_text("module AgentCfu; endmodule\n")
+            elif label == "timing-generic":
+                out = self.base / "hw_out/timing"
+                out.mkdir(parents=True, exist_ok=True)
+                (out / "stat_generic.json").write_text(
+                    '{"modules":{"\\\\AgentCfu":{"num_cells":42}}}\n'
+                )
+                (out / "ltp.txt").write_text(
+                    "Longest topological path in AgentCfu (length=17):\n"
+                )
+            elif label == "timing-xilinx":
+                out = self.base / "hw_out/timing"
+                (out / "stat_xilinx.json").write_text(
+                    '{"modules":{"\\\\AgentCfu":{"num_cells":128,"num_cells_by_type":'
+                    '{"LUT6":40,"FDCE":30,"MUXF7":2,"CARRY8":4,"DSP48E2":1}}}}\n'
+                )
+            return 0, self.mod.LOGS / f"{label}.log"
+
+        self.mod._run = mock.Mock(side_effect=fake_run)
+        with mock.patch.object(self.mod, "_log"):
+            code = self.mod.main([
+                "--task", "crc32", "--hw-lang", "spinal", "--mode", "timing",
+            ])
+        self.assertEqual(code, 0)
+        self.assertEqual(labels, ["hw", "timing-generic", "timing-xilinx"])
+        result = json.loads((self.base / "hw_out/timing/timing.json").read_text())
+        self.assertTrue(result["estimate_only"])
+        self.assertEqual(result["lut"], 40)
+        self.assertEqual(result["ff"], 30)
+        self.assertEqual(result["dsp"], 1)
+        self.assertEqual(result["logic_depth"], 17)
 
 
 if __name__ == "__main__":

@@ -185,14 +185,64 @@ class Task:
                 '(keep a working backup in /scratch before major edits), then seal your best '
                 'passing candidate with `bench submit` before the budget or timeout ends.'
             )
+        floor = gates.MIN_EMBENCH_SPEEDUP_X100 / 100
+        if self.cost_backend == 'yosys':
+            goal = (
+                f'The official hidden verifier must pass, the design must stay within '
+                f'{self.max_yosys_cells} generic cells on yosys, and the sealed submission '
+                f'must achieve at least {floor:.2f}x cold single-call speedup over the scalar '
+                f'reference at {self.target_frequency_mhz:g} MHz.'
+            )
+            scoring = (
+                '## Scoring\n'
+                f'- A sealed submission scores only if the hidden verifier passes, Yosys generic '
+                f'cells are ≤ {self.max_yosys_cells}, and speedup is ≥ {floor:.2f}x; otherwise 0.\n'
+                '- Task score = `100 × (1 − 1/speedup) / (1 + cells / 100000)`, where '
+                '`speedup = reference_cycles / cfu_cycles` and `cells` is AgentCfu Yosys generic cells.\n'
+                '- Full averages all tasks equally; Mini uses preset weights (Embench-Mini: '
+                'nettle-sha256 4, tarfind 5, wikisort 3, xgboost 5, picojpeg 2; TFLM-Mini: equal). '
+                'Non-passed runs score 0; time, token and cost budgets do not enter CFU Score.'
+            )
+        else:
+            goal = (
+                f'The official hidden verifier must pass, the Yosys precheck must stay within '
+                f'{self.max_yosys_cells} generic cells, post-route timing must close at '
+                f'{self.target_frequency_mhz:g} MHz, and the sealed submission must achieve at least '
+                f'{floor:.2f}x cold single-call speedup over the scalar reference.'
+            )
+            scoring = (
+                '## Scoring\n'
+                f'- A sealed submission scores only if the hidden verifier passes, raw speedup is '
+                f'≥ {floor:.2f}x, the Yosys precheck is ≤ {self.max_yosys_cells} generic cells, and '
+                'post-route setup/hold timing, routing and DRC close; otherwise 0.\n'
+                '- `Fmax = 1000 / (1000 / target_frequency_mhz − setup_slack_ns)`; '
+                '`effective_speedup = (reference_cycles / cfu_cycles) × min(Fmax / Fref, 1.10)`, '
+                'where `Fref` is the reviewed baseline Fmax for this part/target (fallback: target frequency).\n'
+                '- `Area Score = 100 × (0.4×LUT/141000 + 0.2×FF/282000 + 0.2×BRAM36/300 + '
+                '0.2×DSP/1200)` on AU25P; task score = `100 × max(0, 1 − 1/effective_speedup) / '
+                '(1 + Area Score / 10)`.\n'
+                '- Full averages all tasks equally; Mini uses preset weights (Embench-Mini: '
+                'nettle-sha256 4, tarfind 5, wikisort 3, xgboost 5, picojpeg 2; TFLM-Mini: equal). '
+                'Non-passed runs score 0; time, token and cost budgets do not enter CFU Score.'
+            )
+        timing_tools = (
+            '- Timing probes are diagnostic, not official grading: `selftest --mode timing` '
+            'generates CFU RTL and reports a Yosys synth_xilinx structural estimate '
+            '(LUT/FF/BRAM/DSP and generic logic depth; no placement, routing, hold, or ns).'
+        )
+        if self.cost_backend == 'vivado':
+            timing_tools += (
+                ' After generating RTL, one `bench timing` call may request a host Vivado '
+                'out-of-context probe (CFU-internal setup/hold and area only; use before the '
+                'final 600s remain; timeout up to 240s; it does not predict whole-SoC timing/Fmax).'
+            )
+        timing_tools += '\n'
         return (
             f'# Embench {self.name} CFU optimization\n\n'
             f'Goal: design and implement a general RISC-V CFU in {self.hw_lang} and its matching C '
             f'workload for Embench {self.name}, targeting RV32IMC and the default AgentCfu parameters. '
-            f'The official hidden verifier must pass, the design must stay within '
-            f'{self.max_yosys_cells} generic cells on {self.cost_backend}, and the sealed submission '
-            f'must achieve at least {gates.MIN_EMBENCH_SPEEDUP_X100 / 100:.2f}x cold single-call '
-            f'speedup over the scalar reference at {self.target_frequency_mhz:g} MHz.\n\n'
+            + goal + '\n\n'
+            + scoring + '\n\n'
             '## Workspace and constraints\n'
             f'- Edit only these files: {editable}. Use {scratch} for scratch files.\n'
             '- Preserve exact behavior for all legal inputs, and preserve original interfaces, '
@@ -215,6 +265,7 @@ class Task:
             'authoritative verifier and hidden test inputs; passing public selftest is necessary '
             'but not sufficient.\n'
             + (f'- {self_test.strip()}\n' if self_test else '')
+            + timing_tools
             + submission_policy +
             '## Suggested workflow (not a solution recipe)\n'
             '1. Inspect and Analyze the workload, baseline/profile, CFU interface, and editable files.\n'

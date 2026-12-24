@@ -11,6 +11,7 @@ from __future__ import annotations
 from collections import Counter
 from dataclasses import dataclass, field
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -20,7 +21,7 @@ import subprocess
 import sys
 import time
 
-from . import embench, llm_config, opencode, platform_snapshot, runs, storage
+from . import codex, egress_proxy, embench, llm_config, opencode, platform_snapshot, runs, storage
 
 
 SCHEMA = "cfubench-benchmark/1"
@@ -35,6 +36,13 @@ USAGE_FIELDS = (
     "output_tokens",
     "total_tokens",
 )
+SCORE_CELL_SCALE = 100_000
+VIVADO_FMAX_GAIN_CAP = 1.10
+VIVADO_AREA_HALF_POINTS = 10.0
+VIVADO_AREA_WEIGHTS = {'lut': 0.4, 'ff': 0.2, 'bram_36k': 0.2, 'dsp': 0.2}
+VIVADO_PART_CAPACITIES = {
+    'xcau25p-ffvb676-2-e': {'lut': 141_000, 'ff': 282_000, 'bram_36k': 300, 'dsp': 1_200},
+}
 KNOWN_STATUSES = (
     "passed",
     "failed",
@@ -45,6 +53,14 @@ KNOWN_STATUSES = (
     "infra_error",
     "cancelled",
 )
+_CODEX_STEP_TOOL_ITEMS = frozenset({
+    "command_execution",
+    "file_change",
+    "mcp_tool_call",
+    "web_search",
+    "web_fetch",
+    "collab_tool_call",
+})
 
 
 def _utc_now() -> str:
@@ -118,14 +134,52 @@ def _validate_common_args(args, tasks: list[str]) -> str:
         raise ValueError("grade timeout must be a positive integer")
     if args.max_llm_calls < 0 or args.max_total_tokens < 0:
         raise ValueError("LLM budget limits must be non-negative")
+    agent_name = getattr(args, "agent", "opencode")
+    if agent_name == "codex":
+        if getattr(args, "plan_first", False):
+            raise ValueError("--plan-first is only supported for --agent opencode")
+        if args.config is not None:
+            raise ValueError(
+                "--config is OpenCode-specific; for Codex use --llm-config, "
+                "--codex-profile, --codex-copy-config, or --codex-args"
+            )
+        extra = codex.parse_extra_args(getattr(args, "codex_args", None))
+        codex_spec = codex.resolve_codex_spec(
+            getattr(args, "codex_bin", "codex"), extra_args=extra
+        )
+    else:
+        codex_spec = None
+    explicit_auth = getattr(args, "auth_mode", None)
     if args.llm_config:
+        if explicit_auth == "host-login":
+            raise ValueError("--auth-mode host-login cannot be combined with --llm-config")
         if args.config or args.model:
             raise ValueError("--llm-config cannot be combined with --config or --model")
         cfg = llm_config.load_config(embench.ROOT, args.llm_config)
         if not cfg.get("model"):
             raise ValueError("LLM config has no model")
         resolved_model = str(cfg["model"])
+    elif agent_name == "codex":
+        if explicit_auth == "proxy":
+            raise ValueError("--auth-mode proxy requires --llm-config")
+        if not args.allow_network and not getattr(args, "image", None):
+            raise ValueError(
+                "codex host-login mode requires --image (Docker --network none with "
+                "host egress allowlist proxy) or --allow-network (open track)"
+            )
+        egress_proxy.parse_allowlist(getattr(args, "egress_allow", None))
+        source_home = codex.default_codex_home(codex_spec, getattr(args, "codex_home", None))
+        if not (source_home / "auth.json").is_file():
+            raise ValueError(
+                f"codex auth.json not found at {source_home / 'auth.json'}; "
+                "run `codex login` first or pass --codex-home <dir>"
+            )
+        resolved_model = str(args.model or codex_spec.alias_model or "default")
     else:
+        if explicit_auth == "proxy":
+            raise ValueError("--auth-mode proxy requires --llm-config")
+        if explicit_auth == "host-login":
+            raise ValueError("--auth-mode host-login is currently supported only for --agent codex")
         if not embench.llm_budget_flags_are_default(args):
             raise ValueError("LLM budget flags require --llm-config")
         if not args.model or "/" not in args.model or args.model.startswith("-"):
@@ -261,6 +315,20 @@ def build_child_command(args, spec: JobSpec, image_id: str) -> list[str]:
         "--grade-timeout",
         str(args.grade_timeout),
     ]
+    if args.agent == "codex":
+        argv += ["--codex-bin", str(getattr(args, "codex_bin", "codex"))]
+        if getattr(args, "codex_home", None):
+            argv += ["--codex-home", str(Path(args.codex_home).expanduser().resolve())]
+        if getattr(args, "codex_profile", None):
+            argv += ["--codex-profile", str(args.codex_profile)]
+        if getattr(args, "codex_copy_config", False):
+            argv.append("--codex-copy-config")
+        if getattr(args, "codex_args", None):
+            argv += ["--codex-args", str(args.codex_args)]
+    if getattr(args, "auth_mode", None):
+        argv += ["--auth-mode", str(args.auth_mode)]
+    if getattr(args, "egress_allow", None):
+        argv += ["--egress-allow", str(args.egress_allow)]
     if args.llm_config:
         selector = str(args.llm_config)
         selector_path = Path(selector).expanduser()
@@ -304,6 +372,10 @@ class EventTail:
     last_at_ms: float | None = None
     retries: int = 0
     error: bool = False
+    _codex_wrappers: dict[str, bool] = field(default_factory=dict)
+    _codex_open_actions: set[str] = field(default_factory=set)
+    _codex_message_pending: bool = False
+    _codex_last_item_type: str | None = None
 
     def poll(self) -> None:
         try:
@@ -330,6 +402,31 @@ class EventTail:
             if isinstance(event, dict):
                 self._apply(event)
 
+    def _codex_pair_wrapper(self) -> None:
+        for wrapper_id in reversed(list(self._codex_wrappers)):
+            if not self._codex_wrappers[wrapper_id]:
+                self._codex_wrappers[wrapper_id] = True
+                return
+
+    def _codex_start_action(self, item_id: str | None) -> None:
+        if item_id and item_id in self._codex_open_actions:
+            return
+        self._codex_pair_wrapper()
+        self.steps += 1
+        if item_id:
+            self._codex_open_actions.add(item_id)
+        self._codex_message_pending = False
+
+    def _codex_finish_action(self, item_id: str | None) -> None:
+        if item_id and item_id in self._codex_open_actions:
+            self._codex_open_actions.remove(item_id)
+            self.steps_finished += 1
+            return
+        self._codex_pair_wrapper()
+        self.steps += 1
+        self.steps_finished += 1
+        self._codex_message_pending = False
+
     def _apply(self, event: dict) -> None:
         kind = event.get("type")
         part = event.get("part") if isinstance(event.get("part"), dict) else {}
@@ -339,6 +436,69 @@ class EventTail:
         self.last_type = kind
         if kind == "step_start":
             self.steps += 1
+        elif kind == "turn.started":
+            self._codex_wrappers.clear()
+            self._codex_open_actions.clear()
+            self._codex_message_pending = False
+            self._codex_last_item_type = None
+        elif kind in ("item.started", "item.updated", "item.completed"):
+            item = event.get("item") if isinstance(event.get("item"), dict) else {}
+            item_type = item.get("type")
+            item_id = item.get("id")
+            item_id = item_id if isinstance(item_id, str) else None
+            self._codex_last_item_type = item_type if isinstance(item_type, str) else None
+            if kind == "item.started":
+                if item_type == "tool_call":
+                    if item_id:
+                        self._codex_wrappers[item_id] = False
+                elif item_type in _CODEX_STEP_TOOL_ITEMS:
+                    self._codex_start_action(item_id)
+            elif kind == "item.completed":
+                if item_type == "agent_message":
+                    self._codex_message_pending = True
+                elif item_type == "tool_call":
+                    paired = self._codex_wrappers.pop(item_id, None) if item_id else None
+                    if paired is not True:
+                        self.steps += 1
+                        self.steps_finished += 1
+                        self._codex_message_pending = False
+                elif item_type in _CODEX_STEP_TOOL_ITEMS:
+                    if item_type == "command_execution":
+                        self.tool_calls += 1
+                        self.tool_counts["shell"] += 1
+                        self.last_tool = "shell"
+                    elif item_type == "file_change":
+                        self.tool_calls += 1
+                        self.tool_counts["edit"] += 1
+                        self.last_tool = "edit"
+                    elif item_type == "mcp_tool_call":
+                        tool = item.get("tool")
+                        tool = tool if isinstance(tool, str) and tool else "mcp"
+                        self.tool_calls += 1
+                        self.tool_counts[tool] += 1
+                        self.last_tool = tool
+                    elif item_type in ("web_search", "web_fetch"):
+                        self.tool_calls += 1
+                        self.tool_counts[item_type] += 1
+                        self.last_tool = item_type
+                    self._codex_finish_action(item_id)
+        elif kind == "turn.completed":
+            if self._codex_message_pending:
+                self.steps += 1
+                self.steps_finished += 1
+            self._codex_message_pending = False
+            self._codex_wrappers.clear()
+            self._codex_open_actions.clear()
+            usage = event.get("usage") if isinstance(event.get("usage"), dict) else {}
+            inp = usage.get("input_tokens")
+            cached = usage.get("cached_input_tokens")
+            outp = usage.get("output_tokens")
+            if isinstance(inp, int) and not isinstance(inp, bool):
+                self.tokens["input"] += inp
+            if isinstance(cached, int) and not isinstance(cached, bool):
+                self.tokens["cache_read"] += cached
+            if isinstance(outp, int) and not isinstance(outp, bool):
+                self.tokens["output"] += outp
         elif kind == "tool_use":
             tool = part.get("tool")
             tool = tool if isinstance(tool, str) and tool else "tool"
@@ -361,7 +521,7 @@ class EventTail:
                     self.tokens[target] += value
         elif kind == "retry":
             self.retries += 1
-        elif kind == "error":
+        elif kind in ("error", "turn.failed"):
             self.error = True
 
     def phase(self) -> str:
@@ -369,9 +529,13 @@ class EventTail:
             return "agent error"
         if self.last_type == "step_finish":
             return "finishing" if self.last_finish_reason == "stop" else "waiting model"
-        if self.last_type in ("step_start", "text"):
+        if self.last_type == "turn.completed":
+            return "waiting model"
+        if self.last_type in ("step_start", "text", "turn.started", "thread.started"):
             return "model"
-        if self.last_type == "tool_use":
+        if self.last_type == "item.completed" and self._codex_last_item_type == "agent_message":
+            return "model"
+        if self.last_type in ("tool_use", "item.started", "item.updated", "item.completed"):
             return f"tool {self.last_tool or ''}".strip()
         if self.last_type == "retry":
             return "retry"
@@ -598,6 +762,92 @@ def _metrics_from_report(report: dict | None) -> dict:
     }
 
 
+def _finite(value):
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    value = float(value)
+    return value if math.isfinite(value) else None
+
+
+def _reference_fmax(part, target_frequency_mhz):
+    """Select the reviewed baseline Fmax, falling back to the target clock."""
+    path = embench.ROOT / "leaderboard" / "vivado-baseline.json"
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        records = data.get("baselines") if isinstance(data, dict) else None
+        matches = [
+            record for record in (records.values() if isinstance(records, dict) else [])
+            if isinstance(record, dict)
+            and record.get("part") == part
+            and _finite(record.get("target_frequency_mhz")) == target_frequency_mhz
+            and (_finite(record.get("fmax_mhz")) or 0) > 0
+        ]
+    except (OSError, ValueError):
+        matches = []
+    return _finite(matches[0].get("fmax_mhz")) if len(matches) == 1 else None
+
+
+def _task_score(args, report: dict | None):
+    """Return the reviewed task score, or None when a passed report is incomplete."""
+    if not isinstance(report, dict):
+        return 0.0
+    if report.get("status") != "passed":
+        return 0.0
+    gates = report.get("gates") if isinstance(report.get("gates"), dict) else {}
+    sim = gates.get("sim") if isinstance(gates.get("sim"), dict) else {}
+    cost = gates.get("cost") if isinstance(gates.get("cost"), dict) else {}
+    reference = _finite(sim.get("reference_cycles"))
+    cfu = _finite(sim.get("cfu_cycles"))
+    if reference is None or cfu is None or reference <= 0 or cfu <= 0:
+        return None
+    raw_speed = reference / cfu
+    backend = report.get("cost_backend") or getattr(args, "cost_backend", "yosys")
+    if backend != "vivado":
+        cells = _finite(cost.get("num_cells"))
+        if cells is None or cells < 0:
+            return None
+        return 100.0 * (1.0 - 1.0 / raw_speed) / (1.0 + cells / SCORE_CELL_SCALE)
+    ppa = cost.get("ppa")
+    if not isinstance(ppa, dict) or ppa.get("status") != "passed":
+        return None
+    soc = ppa.get("soc") if isinstance(ppa.get("soc"), dict) else {}
+    timing = soc.get("timing") if isinstance(soc.get("timing"), dict) else {}
+    setup = timing.get("setup") if isinstance(timing.get("setup"), dict) else {}
+    hold = timing.get("hold") if isinstance(timing.get("hold"), dict) else {}
+    setup_slack = _finite(setup.get("slack_ns"))
+    hold_slack = _finite(hold.get("slack_ns"))
+    if setup_slack is None or hold_slack is None or setup_slack < 0 or hold_slack < 0:
+        return None
+    part = ppa.get("part") or getattr(args, "fpga_part", None)
+    target = _finite(ppa.get("target_frequency_mhz"))
+    if target is None:
+        target = _finite(getattr(args, "target_frequency_mhz", 100.0))
+    if part not in VIVADO_PART_CAPACITIES or target is None or target <= 0:
+        return None
+    available = 1000.0 / target - setup_slack
+    if available <= 0:
+        return None
+    fmax = 1000.0 / available
+    ref_fmax = _reference_fmax(part, target) or target
+    freq_factor = min(fmax / ref_fmax, VIVADO_FMAX_GAIN_CAP)
+    effective = raw_speed * freq_factor
+    area = ppa.get("cfu", {}).get("area") if isinstance(ppa.get("cfu"), dict) else None
+    if not isinstance(area, dict):
+        return None
+    capacity = VIVADO_PART_CAPACITIES[part]
+    used = {}
+    for name in VIVADO_AREA_WEIGHTS:
+        value = _finite(area.get(name))
+        if value is None or value < 0:
+            return None
+        used[name] = value
+    area_score = 100.0 * sum(
+        VIVADO_AREA_WEIGHTS[name] * used[name] / capacity[name]
+        for name in VIVADO_AREA_WEIGHTS
+    )
+    return 100.0 * max(0.0, 1.0 - 1.0 / effective) / (1.0 + area_score / VIVADO_AREA_HALF_POINTS)
+
+
 def _candidate_identity(run_root: Path, report: dict | None) -> tuple[str | None, str | None]:
     candidate = report.get("candidate_digest") if isinstance(report, dict) else None
     task_digest = report.get("task_digest") if isinstance(report, dict) else None
@@ -680,6 +930,7 @@ def _job_record(args, state: JobState, *, returncode: int | None, cancelled: boo
                 )
         except OSError:
             cleaned = False
+    score = _task_score(args, report)
     return {
         "run_id": state.spec.run_id,
         "task": state.spec.task,
@@ -692,6 +943,7 @@ def _job_record(args, state: JobState, *, returncode: int | None, cancelled: boo
         "evaluation_id": evaluation_id,
         "report": f"{state.spec.run_id}/{report_path.name}" if report_path is not None else None,
         **metrics,
+        "score": score,
         "usage": usage,
         "elapsed_s": round(max(0.0, elapsed_s), 3),
         "exit_code": returncode,
@@ -717,6 +969,7 @@ def _cancelled_record(spec: JobSpec) -> dict:
         "cfu_cycles": None,
         "speedup_x100": None,
         "num_cells": None,
+        "score": None,
         "correctness_ok": None,
         "timing_ok": None,
         "cost_ok": None,
@@ -772,6 +1025,38 @@ def _counts(results: list[dict]) -> dict:
         if record.get("status") not in ("queued", "running")
     )
     return counts
+
+
+def _score_total(results: list[dict], tasks: list[str], weights: dict | None,
+                 *, final: bool):
+    if not final or not tasks:
+        return None
+    by_task = {task: [] for task in tasks}
+    for record in results:
+        task = record.get("task")
+        if task in by_task:
+            by_task[task].append(record)
+    task_scores = {}
+    for task in tasks:
+        values = []
+        for record in by_task[task]:
+            value = record.get("score")
+            if isinstance(value, bool) or not isinstance(value, (int, float)):
+                if record.get("status") in ("queued", "running"):
+                    continue
+                value = 0.0
+            if not math.isfinite(float(value)):
+                return None
+            values.append(float(value))
+        if not values:
+            return None
+        task_scores[task] = sum(values) / len(values)
+    if not isinstance(weights, dict):
+        return sum(task_scores.values()) / len(tasks)
+    denominator = sum(weights.get(task, 1) for task in tasks)
+    if denominator <= 0:
+        return None
+    return sum(task_scores[task] * weights.get(task, 1) for task in tasks) / denominator
 
 
 def _summary(
@@ -834,6 +1119,10 @@ def _summary(
         },
         "config": {
             "agent": args.agent,
+            "auth_mode": (
+                "proxy" if args.llm_config
+                else ("host_login" if args.agent == "codex" else None)
+            ),
             "plan_first": bool(getattr(args, "plan_first", False)),
             "llm_config": getattr(args, "llm_config", None),
             "model": model,
@@ -845,13 +1134,15 @@ def _summary(
             "allow_network": bool(args.allow_network),
             "network_mode": (
                 "host" if args.allow_network
-                else ("proxy_only" if args.llm_config else "none")
+                else ("proxy_only" if args.llm_config
+                      else ("egress_allowlist" if args.agent == "codex" else "none"))
             ),
             "network_track": "open" if args.allow_network else "closed",
             "timeout": args.timeout,
             "grade_timeout": args.grade_timeout,
         },
         "counts": counts,
+        "score_total": _score_total(results, tasks, weights, final=final),
         "started_at": started_at,
         "finished_at": finished_at,
         "elapsed_s": round(max(0.0, clock() - started_mono), 3),
@@ -1025,9 +1316,13 @@ def _dispatch_summary(
             if record.get("reason") and record["status"] != "passed"
             else ""
         )
+        score = record.get("score")
+        score_text = (f"{score:.2f}" if isinstance(score, (int, float))
+                      and not isinstance(score, bool) else "N/A")
         renderer.line(
             f"[{len([s for s in states.values() if s.result is not None])}/{len(jobs)}] "
             f"{record['run_id']}: {record['status']}{reason} "
+            f"score={score_text} "
             f"speedup_x100={record.get('speedup_x100')} "
             f"num_cells={record.get('num_cells')} elapsed_s={record['elapsed_s']}"
         )
@@ -1124,6 +1419,8 @@ def _dispatch_summary(
             _write_summary(plan, summary_now(final=False))
         final_summary = summary_now(final=True)
         _write_summary(plan, final_summary)
+        if final_summary.get("score_total") is not None:
+            renderer.line(f"total_score: {final_summary['score_total']:.2f}")
         return final_summary
     except BaseException:
         if active:

@@ -305,6 +305,8 @@ class BenchmarkRunnerTest(unittest.TestCase):
         self.assertTrue(result["usage_complete"])
         self.assertEqual(result["results"][0]["speedup_x100"], 200)
         self.assertEqual(result["results"][0]["num_cells"], 500)
+        self.assertAlmostEqual(result["results"][0]["score"], 100 * 0.5 / 1.005)
+        self.assertAlmostEqual(result["score_total"], 100 * 0.5 / 1.005)
         self.assertTrue(Path(result["result"]).is_file())
         self.assertEqual(json.loads(Path(result["result"]).read_text()), result)
         for run_id in ("unit-batch-crc32", "unit-batch-tarfind"):
@@ -312,6 +314,33 @@ class BenchmarkRunnerTest(unittest.TestCase):
             self.assertFalse((root / "scratch").exists())
             self.assertFalse((root / "home").exists())
         self.assertIn("unit-batch-crc32", stream.getvalue())
+        self.assertIn("score=49.75", stream.getvalue())
+        self.assertIn("total_score: 49.75", stream.getvalue())
+
+    def test_task_and_total_scores(self):
+        args = self.args("--tasks", "crc32", "--cost-backend", "vivado")
+        report = self.default_report()
+        report["cost_backend"] = "vivado"
+        report["gates"]["cost"]["ppa"] = {
+            "status": "passed", "part": "xcau25p-ffvb676-2-e",
+            "target_frequency_mhz": 100.0,
+            "soc": {"timing": {"setup": {"slack_ns": 1.0}, "hold": {"slack_ns": 0.01}}},
+            "cfu": {"area": {"lut": 1000, "ff": 2000, "bram_36k": 0, "dsp": 0}},
+        }
+        score = benchmark._task_score(args, report)
+        raw = 2.0
+        fmax = 1000.0 / (1000.0 / 100.0 - 1.0)
+        freq = min(fmax / benchmark._reference_fmax("xcau25p-ffvb676-2-e", 100.0), 1.10)
+        area = 100.0 * (0.4 * 1000 / 141000 + 0.2 * 2000 / 282000)
+        expected = 100.0 * (1.0 - 1.0 / (raw * freq)) / (1.0 + area / 10.0)
+        self.assertAlmostEqual(score, expected)
+        results = [{"task": "a", "score": 100.0, "status": "passed"},
+                   {"task": "b", "score": 50.0, "status": "passed"}]
+        self.assertIsNone(benchmark._score_total(results, ["a", "b"], None, final=False))
+        self.assertAlmostEqual(benchmark._score_total(results, ["a", "b"], None, final=True), 75.0)
+        self.assertAlmostEqual(
+            benchmark._score_total(results, ["a", "b"], {"a": 3, "b": 1}, final=True), 87.5
+        )
 
     def test_failure_statuses_and_keep_scratch(self):
         args = self.args("--tasks", "crc32,edn", "--jobs", "1", "--batch-id", "unit-fail")

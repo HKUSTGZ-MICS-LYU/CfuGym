@@ -33,7 +33,7 @@ RUN python3 -m pip install --no-cache-dir --break-system-packages \
 
 RUN mkdir -p /opt/toolchains/bin /opt/toolchains/cache /opt/cfubench /platform \
              /work /scratch/tmp /home/agent /run/cfubench /config /tmp \
-             /grade/input /grade/out /opt/cfubench-grade \
+             /grade/input /grade/out /opt/cfubench-grade /opt/codex-dist \
  && for tool in java sbt python3 make yosys riscv64-unknown-elf-gcc \
               riscv64-unknown-elf-objdump verilator gcc g++ cc; do \
       case "$tool" in \
@@ -52,7 +52,7 @@ RUN mkdir -p /opt/toolchains/bin /opt/toolchains/cache /opt/cfubench /platform \
       printf '#!/bin/sh\nexec %s "$@"\n' "$target" > "/opt/toolchains/bin/$tool"; \
       chmod 0755 "/opt/toolchains/bin/$tool"; \
     done \
- && touch /opt/opencode /config/opencode.json /run/cfubench/control.sock /run/cfubench/llm.sock
+ && touch /opt/opencode /opt/codex-bin /config/opencode.json /run/cfubench/control.sock /run/cfubench/llm.sock
 
 ENV HOME=/home/agent \
     TMPDIR=/scratch/tmp \

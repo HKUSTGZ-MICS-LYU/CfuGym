@@ -8,11 +8,11 @@ import socket
 import sys
 
 
-def request(payload):
+def request(payload, *, timeout=60):
     path = os.environ.get("CFUBENCH_CONTROL_SOCK", "/run/cfubench/control.sock")
     try:
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
-            sock.settimeout(60)
+            sock.settimeout(timeout)
             sock.connect(path)
             sock.sendall((json.dumps(payload) + "\n").encode("utf-8"))
             sock.shutdown(socket.SHUT_WR)
@@ -41,10 +41,11 @@ def main(argv=None):
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("check", help="static preflight of the current submission")
     submit = sub.add_parser("submit", help="seal the current submission as final")
-    for command in (sub.choices["check"], submit):
+    timing = sub.add_parser("timing", help="request the host Vivado out-of-context timing probe")
+    for command in (sub.choices["check"], submit, timing):
         command.add_argument("--json", action="store_true", help="print the raw response")
     args = parser.parse_args(argv)
-    response = request({"action": args.command})
+    response = request({"action": args.command}, timeout=300 if args.command == "timing" else 60)
     if response is None:
         return 2
     if args.json:
@@ -55,6 +56,10 @@ def main(argv=None):
             print(f"candidate_digest: {response['candidate_digest']}")
         if response.get("reason"):
             print(f"reason: {response['reason']}")
+        if response.get("probe"):
+            print(f"probe: {response['probe']}")
+        if response.get("evidence") is not None:
+            print(json.dumps(response["evidence"], ensure_ascii=False, indent=2, sort_keys=True))
         if response.get("message"):
             print(response["message"])
     return int(response.get("exit_code", 0 if response.get("ok") else 1))

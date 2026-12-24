@@ -53,10 +53,11 @@ def clean_heavy(root: Path) -> None:
     root = Path(root)
     for name in ("scratch", "home"):
         rmtree(root / name)
-    try:
-        (root / "opencode-proxy.json").unlink()
-    except OSError:
-        pass
+    for rel in ("opencode-proxy.json", "codex-proxy.toml"):
+        try:
+            (root / rel).unlink()
+        except OSError:
+            pass
 
 
 def remove_evaluation_workspace(runs_root: Path, evaluation_id, *, cost_backend: str) -> bool:

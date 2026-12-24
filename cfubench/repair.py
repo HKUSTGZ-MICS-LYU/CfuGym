@@ -17,7 +17,7 @@ import sys
 import time
 from uuid import uuid4
 
-from . import embench, llm_config, llm_proxy, opencode, platform_snapshot, runs, storage
+from . import codex, egress_proxy, embench, llm_config, llm_proxy, opencode, platform_snapshot, runs, storage
 
 
 FEEDBACK_SCHEMA = "cfubench-repair-feedback/1"
@@ -266,32 +266,79 @@ def dispatch(args, *, run_agent) -> dict:
         raise ValueError("keep rounds must be positive")
     if isinstance(args.grade_timeout, bool) or not isinstance(args.grade_timeout, int) or args.grade_timeout <= 0:
         raise ValueError("grade timeout must be a positive integer")
-    if not embench.llm_budget_flags_are_default(args) and not args.llm_config:
+    if (not embench.llm_budget_flags_are_default(args) and not args.llm_config
+            and getattr(args, "agent", "opencode") != "codex"):
         raise ValueError("LLM budget flags require --llm-config")
+    agent_name = getattr(args, "agent", "opencode")
+    codex_spec = None
+    if agent_name == "codex":
+        if getattr(args, "plan_first", False):
+            raise ValueError("--plan-first is only supported for --agent opencode")
+        if args.config is not None:
+            raise ValueError(
+                "--config is OpenCode-specific; for Codex use --llm-config, "
+                "--codex-profile, --codex-copy-config, or --codex-args"
+            )
+        codex_spec = codex.resolve_codex_spec(
+            getattr(args, "codex_bin", "codex"),
+            extra_args=codex.parse_extra_args(getattr(args, "codex_args", None)),
+        )
+    explicit_auth = getattr(args, "auth_mode", None)
     cfg = None
     recipe = None
     if args.llm_config:
+        if explicit_auth == "host-login":
+            raise ValueError("--auth-mode host-login cannot be combined with --llm-config")
         if args.config or args.model:
             raise ValueError("--llm-config cannot be combined with --config or --model")
         cfg = llm_config.load_config(Path(__file__).resolve().parents[1], args.llm_config)
         if not cfg.get("model"):
             raise ValueError("LLM config has no model")
         recipe = {
-            "name": args.agent, "model": cfg["model"], "timeout": args.timeout,
+            "name": agent_name, "model": cfg["model"], "timeout": args.timeout,
             "network": args.allow_network,
             "network_mode": "host" if args.allow_network else "proxy_only",
             "network_track": "open" if args.allow_network else "closed",
+            "auth_mode": "proxy",
             "custom_config": False,
             "plan_first": bool(getattr(args, "plan_first", False)),
             "llm_config": llm_config.describe(cfg, args.llm_config),
         }
+        if codex_spec is not None:
+            recipe["codex"] = codex.describe_spec(codex_spec)
+    elif agent_name == "codex":
+        if explicit_auth == "proxy":
+            raise ValueError("--auth-mode proxy requires --llm-config")
+        egress_proxy.parse_allowlist(getattr(args, "egress_allow", None))
+        source_home = codex.default_codex_home(codex_spec, getattr(args, "codex_home", None))
+        if not (source_home / "auth.json").is_file():
+            raise ValueError(
+                f"codex auth.json not found at {source_home / 'auth.json'}; "
+                "run `codex login` first or pass --codex-home <dir>"
+            )
+        effective_model = args.model or codex_spec.alias_model or "default"
+        effective_profile = getattr(args, "codex_profile", None) or codex_spec.alias_profile
+        recipe = {
+            "name": "codex", "model": effective_model, "timeout": args.timeout,
+            "network": args.allow_network,
+            "network_mode": "host" if args.allow_network else "egress_allowlist",
+            "network_track": "open" if args.allow_network else "closed",
+            "auth_mode": "host_login",
+            "custom_config": bool(getattr(args, "codex_copy_config", False) or effective_profile),
+            "plan_first": False,
+            "codex": codex.describe_spec(codex_spec),
+        }
     else:
+        if explicit_auth == "proxy":
+            raise ValueError("--auth-mode proxy requires --llm-config")
+        if explicit_auth == "host-login":
+            raise ValueError("--auth-mode host-login is currently supported only for --agent codex")
         if not embench.llm_budget_flags_are_default(args):
             raise ValueError("LLM budget flags require --llm-config")
         if not args.model or "/" not in args.model or args.model.startswith("-"):
             raise ValueError("expected provider/model, or use --llm-config")
         recipe = {
-            "name": args.agent, "model": args.model, "timeout": args.timeout,
+            "name": agent_name, "model": args.model, "timeout": args.timeout,
             "network": args.allow_network,
             "network_mode": "host" if args.allow_network else "none",
             "network_track": "open" if args.allow_network else "closed",

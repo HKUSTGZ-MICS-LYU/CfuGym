@@ -344,8 +344,28 @@ class PilotTest(unittest.TestCase):
             'strong PPA design',
             'Use /scratch for scratch files',
             'public verifier stub',
+            'Yosys generic cells are ≤ 100000',
+            'Task score = `100 × (1 − 1/speedup) / (1 + cells / 100000)`',
+            'Embench-Mini: nettle-sha256 4, tarfind 5, wikisort 3, xgboost 5, picojpeg 2',
+            'time, token and cost budgets do not enter CFU Score',
+            'selftest --mode timing',
         ):
             self.assertIn(phrase, text)
+        vivado = embench.Task('crc32', 'verilog', 'vivado').instruction(
+            ['design/AgentCfuVerilog.v', 'src/crc_32.c'],
+            scratch='/scratch',
+        )
+        self.assertNotIn('generic cells on vivado', vivado)
+        for phrase in (
+            'Yosys precheck must stay within 100000 generic cells',
+            'post-route setup/hold timing, routing and DRC close',
+            'effective_speedup = (reference_cycles / cfu_cycles) × min(Fmax / Fref, 1.10)',
+            'Area Score = 100 × (0.4×LUT/141000',
+            'task score = `100 × max(0, 1 − 1/effective_speedup) / (1 + Area Score / 10)`',
+            'bench timing',
+            'timeout up to 240s',
+        ):
+            self.assertIn(phrase, vivado)
         self.assertNotIn('multi-round evaluation', text)
         round1 = task.instruction(
             ['design/AgentCfuVerilog.v', 'src/crc_32.c'],
@@ -419,6 +439,42 @@ class PilotTest(unittest.TestCase):
             self.assertEqual(json.loads((root / "submission.json").read_text()), sealed)
             self.assertEqual(bench("check").returncode, 0)
         self.assertIsNone(control.socket_path)
+
+    def test_timing_probe_is_budgeted_and_quota_limited(self):
+        root = self.base / 'timing-broker'
+        (root / 'scratch/hw_out/rtl').mkdir(parents=True)
+        (root / 'scratch/hw_out/rtl/AgentCfu.v').write_text('module AgentCfu; endmodule\n')
+        (root / 'task.json').write_text(json.dumps({'task': {
+            'cost_backend': 'vivado', 'fpga_part': 'xcau25p-ffvb676-2-e',
+            'target_frequency_mhz': 100.0, 'vivado_threads': 4,
+        }}))
+        calls = []
+        def runner(task, files, timeout):
+            calls.append((task['fpga_part'], [p.name for p in files], timeout))
+            return {
+                'schema': 'cfubench-vivado-ooc/1', 'status': 'ok',
+                'timing_closed': True, 'setup_slack_ns': 1.25, 'hold_slack_ns': 0.05,
+                'lut': 100, 'ff': 200, 'bram_36k': 0, 'dsp': 0,
+            }
+        control = broker.ControlBroker(root, timeout_s=3600, timing_runner=runner)
+        reply = control.handle({'action': 'timing'})
+        self.assertTrue(reply['ok'])
+        self.assertEqual(reply['probe'], 'vivado_ooc')
+        self.assertEqual(reply['evidence']['setup_slack_ns'], 1.25)
+        self.assertEqual(calls[0][0], 'xcau25p-ffvb676-2-e')
+        again = control.handle({'action': 'timing'})
+        self.assertEqual(again['status'], 'timing_probe_quota_exhausted')
+        records = json.loads((root / 'timing_probes.json').read_text())
+        self.assertEqual(len(records), 1)
+
+        short = self.base / 'timing-budget'
+        (short / 'scratch/hw_out/rtl').mkdir(parents=True)
+        (short / 'scratch/hw_out/rtl/AgentCfu.v').write_text('module AgentCfu; endmodule\n')
+        (short / 'task.json').write_text((root / 'task.json').read_text())
+        control = broker.ControlBroker(short, timeout_s=100, timing_runner=runner)
+        reply = control.handle({'action': 'timing'})
+        self.assertEqual(reply['status'], 'timing_probe_budget_exhausted')
+        self.assertEqual(len(calls), 1)
 
     @unittest.skipUnless(shutil.which("bwrap"), "requires Linux bubblewrap")
     def test_opencode_can_check_and_submit_in_sandbox(self):

@@ -80,6 +80,13 @@ def network_metadata(root):
         if isinstance(agent_recipe.get('network_track'), str)
         else (recipe.get('network_track') if isinstance(recipe.get('network_track'), str) else None)
     )
+    auth_mode = (
+        agent_recipe.get('auth_mode')
+        if isinstance(agent_recipe.get('auth_mode'), str)
+        else (recipe.get('auth_mode') if isinstance(recipe.get('auth_mode'), str) else None)
+    )
+    if auth_mode is None and isinstance(agent.get('auth_mode'), str):
+        auth_mode = agent['auth_mode']
     if network_mode is None and isinstance(agent.get('network_mode'), str):
         network_mode = agent['network_mode']
     web_tools = agent.get('web_tools_used')
@@ -92,16 +99,21 @@ def network_metadata(root):
         reasons.append('open_network')
     if network_track == 'open' and 'open_network' not in reasons:
         reasons.append('open_network')
+    if auth_mode == 'host_login' and 'host_login' not in reasons:
+        reasons.append('host_login')
     if web_tools and 'web_tool_used' not in reasons:
         reasons.append('web_tool_used')
     tainted = bool(agent.get('tainted')) or bool(reasons)
-    return {
+    metadata = {
         'network_mode': network_mode,
         'network_track': network_track,
         'web_tools_used': web_tools,
         'taint_reasons': reasons,
         'tainted': tainted,
     }
+    if auth_mode is not None:
+        metadata['auth_mode'] = auth_mode
+    return metadata
 
 
 def task_record(task, originals, references, platform=None):

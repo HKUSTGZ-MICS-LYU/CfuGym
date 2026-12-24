@@ -13,7 +13,42 @@ import tempfile
 import time
 from uuid import uuid4
 
-from . import broker, embench, llm_config, llm_proxy, opencode, platform_snapshot, runs
+from . import broker, codex, egress_proxy, embench, llm_config, llm_proxy, opencode, platform_snapshot, runs
+
+
+def _add_agent_args(cmd):
+    cmd.add_argument('--agent', choices=('opencode', 'codex'), default='opencode')
+    cmd.add_argument('--opencode-bin', default='opencode')
+    cmd.add_argument(
+        '--codex-bin', default='codex',
+        help='Codex executable, wrapper script, or shell alias name (e.g. codexp)',
+    )
+    cmd.add_argument(
+        '--codex-home', type=Path, default=None,
+        help='host CODEX_HOME holding auth.json for host-login mode (default: alias/$CODEX_HOME/~/.codex)',
+    )
+    cmd.add_argument(
+        '--codex-profile', default=None,
+        help='optional Codex profile name (-p); stages <profile>.config.toml in host-login mode',
+    )
+    cmd.add_argument(
+        '--codex-copy-config', action='store_true',
+        help='opt-in: copy config.toml from CODEX_HOME in host-login mode (e.g. custom provider aliases)',
+    )
+    cmd.add_argument(
+        '--codex-args', default=None,
+        help='extra arguments passed to `codex exec` (parsed with shlex.split, no shell)',
+    )
+    cmd.add_argument(
+        '--auth-mode', choices=('proxy', 'host-login'), default=None,
+        help='authentication mode: proxy (--llm-config) or host-login (Codex auth.json)',
+    )
+    cmd.add_argument(
+        '--egress-allow', default=None,
+        help='comma-separated extra domains allowed by the host CONNECT proxy in codex host-login --image mode',
+    )
+    cmd.add_argument('--plan-first', action='store_true',
+                     help='run an OpenCode Plan-agent round before the Build-agent implementation')
 
 
 def parser():
@@ -42,11 +77,8 @@ def parser():
         cmd.add_argument('--run-id', default=None)
         cmd.add_argument('--prompt-file', type=Path, help='extra UTF-8 solver instructions')
         if action in ('run', 'run-and-grade'):
-            cmd.add_argument('--agent', choices=['opencode'], default='opencode')
-            cmd.add_argument('--opencode-bin', default='opencode')
-            cmd.add_argument('--plan-first', action='store_true',
-                             help='run an OpenCode Plan-agent round before the Build-agent implementation')
-            cmd.add_argument('--model', default=None, help='provider/model for a direct --config run')
+            _add_agent_args(cmd)
+            cmd.add_argument('--model', default=None, help='model id (provider/model for OpenCode --config; optional for Codex host-login)')
             cmd.add_argument('--config', type=Path, help='dedicated solver-visible OpenCode JSON config')
             cmd.add_argument('--llm-config', default=None,
                              help='host-only original-style LLM config: name under agents/llm_configs or JSON path')
@@ -98,11 +130,8 @@ def parser():
     bench.add_argument('--eda-timeout', type=int, default=embench.Task.eda_timeout)
     bench.add_argument('--vivado-threads', type=int, default=embench.Task.vivado_threads)
     bench.add_argument('--prompt-file', type=Path, help='extra UTF-8 solver instructions')
-    bench.add_argument('--agent', choices=['opencode'], default='opencode')
-    bench.add_argument('--opencode-bin', default='opencode')
-    bench.add_argument('--plan-first', action='store_true',
-                       help='run an OpenCode Plan-agent round before the Build-agent implementation')
-    bench.add_argument('--model', default=None, help='provider/model for a direct --config run')
+    _add_agent_args(bench)
+    bench.add_argument('--model', default=None, help='model id (provider/model for OpenCode --config; optional for Codex host-login)')
     bench.add_argument('--config', type=Path, help='dedicated solver-visible OpenCode JSON config')
     bench.add_argument('--llm-config', default=None,
                        help='host-only original-style LLM config: name under agents/llm_configs or JSON path')
@@ -152,11 +181,8 @@ def parser():
     cmd.add_argument('--vivado-threads', type=int, default=embench.Task.vivado_threads)
     cmd.add_argument('--run-id', default=None, help='track ID (default: generated)')
     cmd.add_argument('--prompt-file', type=Path, help='extra UTF-8 solver instructions')
-    cmd.add_argument('--agent', choices=['opencode'], default='opencode')
-    cmd.add_argument('--opencode-bin', default='opencode')
-    cmd.add_argument('--plan-first', action='store_true',
-                     help='run an OpenCode Plan-agent round before the Build-agent implementation')
-    cmd.add_argument('--model', default=None, help='provider/model for a direct --config run')
+    _add_agent_args(cmd)
+    cmd.add_argument('--model', default=None, help='model id (provider/model for OpenCode --config; optional for Codex host-login)')
     cmd.add_argument('--config', type=Path, help='dedicated solver-visible OpenCode JSON config')
     cmd.add_argument('--llm-config', default=None,
                      help='host-only original-style LLM config: name under agents/llm_configs or JSON path')
@@ -208,9 +234,42 @@ def _write_private_json(path: Path, value: dict) -> None:
         handle.write('\n')
 
 
+def _validate_codex_args(args):
+    """Validate Codex-specific CLI flags and resolve the executable/alias."""
+    if getattr(args, 'plan_first', False):
+        raise ValueError('--plan-first is only supported for --agent opencode')
+    if getattr(args, 'config', None) is not None:
+        raise ValueError(
+            '--config is OpenCode-specific; for Codex use --llm-config, '
+            '--codex-profile, --codex-copy-config, or --codex-args'
+        )
+    extra = codex.parse_extra_args(getattr(args, 'codex_args', None))
+    spec = codex.resolve_codex_spec(getattr(args, 'codex_bin', 'codex'), extra_args=extra)
+    return spec
+
+
+def _effective_auth_mode(args) -> str:
+    agent = getattr(args, 'agent', 'opencode')
+    explicit = getattr(args, 'auth_mode', None)
+    if args.llm_config:
+        if explicit == 'host-login':
+            raise ValueError('--auth-mode host-login cannot be combined with --llm-config')
+        return 'proxy'
+    if explicit == 'proxy':
+        raise ValueError('--auth-mode proxy requires --llm-config')
+    if explicit == 'host-login':
+        if agent != 'codex':
+            raise ValueError('--auth-mode host-login is currently supported only for --agent codex')
+        return 'host_login'
+    if agent == 'codex':
+        return 'host_login'
+    return 'direct'
+
+
 def run_with_proxy(root: Path, instruction: str, args, cfg: dict, control=None,
                    platform_repo=None, image=None) -> None:
-    """Run OpenCode against a loopback proxy that owns the upstream API key."""
+    """Run OpenCode or Codex against a loopback proxy that owns the upstream API key."""
+    agent_name = getattr(args, 'agent', 'opencode')
     token = secrets.token_urlsafe(24)
     closed_network = not bool(args.allow_network)
     if closed_network and not image:
@@ -244,9 +303,6 @@ def run_with_proxy(root: Path, instruction: str, args, cfg: dict, control=None,
     try:
         with proxy:
             port = llm_config.LLM_RELAY_PORT if closed_network else proxy.bound_address[1]
-            config_path = root / 'opencode-proxy.json'
-            _write_private_json(config_path, llm_config.opencode_config(
-                port=port, model=cfg['model'], token=token))
             exhausted_event = getattr(proxy, 'exhausted_event', None)
             stop_requested = (
                 exhausted_event.is_set
@@ -254,19 +310,52 @@ def run_with_proxy(root: Path, instruction: str, args, cfg: dict, control=None,
                 else (lambda: bool(proxy.snapshot_usage().budget_exhausted))
             )
             try:
-                opencode.solve(root, instruction, binary=args.opencode_bin,
-                               model='cfubench/target', timeout=args.timeout,
-                               config=config_path, network=args.allow_network,
-                               control_socket=control.socket_path if control else None,
-                               client_path=control.client_path if control else None,
-                               platform_repo=platform_repo, image=image,
-                               plan_first=bool(getattr(args, 'plan_first', False)),
-                               deadline=deadline,
-                               llm_socket=llm_socket,
-                               network_mode='host' if args.allow_network else 'proxy_only',
-                               max_continuations=opencode.DEFAULT_MAX_CONTINUATIONS,
-                               stop_requested=stop_requested,
-                               check_ready=control.preview_ready if control else None)
+                if agent_name == 'codex':
+                    spec = _validate_codex_args(args)
+                    proxy_toml = codex.proxy_config_toml(
+                        port=port,
+                        model=cfg['model'],
+                        wire_api=str(cfg.get('api_mode') or 'responses'),
+                    )
+                    codex.solve(
+                        root, instruction,
+                        spec=spec,
+                        model=cfg['model'],
+                        timeout=args.timeout,
+                        network=args.allow_network,
+                        auth_mode='proxy',
+                        proxy_config_text=proxy_toml,
+                        proxy_token=token,
+                        control_socket=control.socket_path if control else None,
+                        client_path=control.client_path if control else None,
+                        platform_repo=platform_repo,
+                        image=image,
+                        deadline=deadline,
+                        llm_socket=llm_socket,
+                        network_mode='host' if args.allow_network else 'proxy_only',
+                        max_continuations=opencode.DEFAULT_MAX_CONTINUATIONS,
+                        max_llm_calls=args.max_llm_calls,
+                        max_total_tokens=args.max_total_tokens,
+                        stop_requested=stop_requested,
+                        check_ready=control.preview_ready if control else None,
+                    )
+                else:
+                    config_path = root / 'opencode-proxy.json'
+                    _write_private_json(config_path, llm_config.opencode_config(
+                        port=port, model=cfg['model'], token=token))
+                    opencode.solve(root, instruction, binary=args.opencode_bin,
+                                   model='cfubench/target', timeout=args.timeout,
+                                   config=config_path, network=args.allow_network,
+                                   control_socket=control.socket_path if control else None,
+                                   client_path=control.client_path if control else None,
+                                   platform_repo=platform_repo, image=image,
+                                   plan_first=bool(getattr(args, 'plan_first', False)),
+                                   deadline=deadline,
+                                   llm_socket=llm_socket,
+                                   network_mode='host' if args.allow_network else 'proxy_only',
+                                   max_continuations=opencode.DEFAULT_MAX_CONTINUATIONS,
+                                   stop_requested=stop_requested,
+                                   check_ready=control.preview_ready if control else None)
             except Exception as exc:
                 usage = proxy.snapshot_usage()
                 if usage.budget_exhausted:
@@ -287,10 +376,77 @@ def run_with_proxy(root: Path, instruction: str, args, cfg: dict, control=None,
 
 def run_managed(root: Path, instruction: str, args, cfg=None, platform_repo=None, image=None) -> None:
     """Run an agent with both the explicit check/submit endpoint and optional proxy."""
-    with broker.ControlBroker(root) as control:
+    with broker.ControlBroker(root, timeout_s=getattr(args, 'timeout', None)) as control:
         if cfg is not None:
             run_with_proxy(root, instruction, args, cfg, control=control,
                            platform_repo=platform_repo, image=image)
+        elif getattr(args, 'agent', 'opencode') == 'codex':
+            spec = _validate_codex_args(args)
+            if args.allow_network:
+                codex.solve(
+                    root, instruction,
+                    spec=spec,
+                    model=args.model,
+                    timeout=args.timeout,
+                    network=True,
+                    auth_mode='host_login',
+                    codex_home=getattr(args, 'codex_home', None),
+                    profile=getattr(args, 'codex_profile', None),
+                    copy_config=bool(getattr(args, 'codex_copy_config', False)),
+                    control_socket=control.socket_path,
+                    client_path=control.client_path,
+                    platform_repo=platform_repo,
+                    image=image,
+                    network_mode='host',
+                    max_continuations=opencode.DEFAULT_MAX_CONTINUATIONS,
+                    max_llm_calls=args.max_llm_calls,
+                    max_total_tokens=args.max_total_tokens,
+                    check_ready=control.preview_ready,
+                )
+            else:
+                if not image:
+                    raise ValueError(
+                        'codex host-login mode requires --image (Docker --network none with '
+                        'host egress allowlist proxy) or --allow-network (open track)'
+                    )
+                extra_hosts = egress_proxy.parse_allowlist(getattr(args, 'egress_allow', None))
+                allowed_hosts = tuple(dict.fromkeys((*egress_proxy.DEFAULT_CODEX_ALLOWED_HOSTS, *extra_hosts)))
+                temp_dir = Path(tempfile.mkdtemp(prefix='cfu-egr-', dir='/tmp'))
+                egress_sock = temp_dir / 'p.sock'
+                proxy = egress_proxy.EgressProxy(
+                    listen_sock=egress_sock,
+                    allowed_hosts=allowed_hosts,
+                )
+                try:
+                    with proxy:
+                        codex.solve(
+                            root, instruction,
+                            spec=spec,
+                            model=args.model,
+                            timeout=args.timeout,
+                            network=False,
+                            auth_mode='host_login',
+                            codex_home=getattr(args, 'codex_home', None),
+                            profile=getattr(args, 'codex_profile', None),
+                            copy_config=bool(getattr(args, 'codex_copy_config', False)),
+                            control_socket=control.socket_path,
+                            client_path=control.client_path,
+                            platform_repo=platform_repo,
+                            image=image,
+                            llm_socket=egress_sock,
+                            egress_proxy_url=f'http://127.0.0.1:{llm_config.LLM_RELAY_PORT}',
+                            network_mode='egress_allowlist',
+                            max_continuations=opencode.DEFAULT_MAX_CONTINUATIONS,
+                            max_llm_calls=args.max_llm_calls,
+                            max_total_tokens=args.max_total_tokens,
+                            check_ready=control.preview_ready,
+                        )
+                finally:
+                    try:
+                        runs.publish(root / 'egress_audit.json', proxy.snapshot_audit())
+                    except (OSError, FileExistsError):
+                        pass
+                    shutil.rmtree(temp_dir, ignore_errors=True)
         else:
             opencode.solve(root, instruction, binary=args.opencode_bin, model=args.model,
                            timeout=args.timeout, config=args.config, network=args.allow_network,
@@ -387,6 +543,8 @@ def dispatch(args):
                 raise ValueError('timeout must be positive')
             if args.max_llm_calls < 0 or args.max_total_tokens < 0:
                 raise ValueError('LLM budget limits must be non-negative')
+            auth_mode = _effective_auth_mode(args)
+            codex_spec = _validate_codex_args(args) if args.agent == 'codex' else None
             if args.llm_config:
                 if args.config or args.model:
                     raise ValueError('--llm-config cannot be combined with --config or --model')
@@ -402,11 +560,40 @@ def dispatch(args):
                           'network': args.allow_network,
                           'network_mode': 'host' if args.allow_network else 'proxy_only',
                           'network_track': 'open' if args.allow_network else 'closed',
+                          'auth_mode': auth_mode,
                           'custom_config': False,
                           'plan_first': bool(getattr(args, 'plan_first', False)),
                           'llm_config': llm_config.describe(cfg, args.llm_config),
                           'budget': {'max_llm_calls': args.max_llm_calls,
                                      'max_total_tokens': args.max_total_tokens}}
+                if codex_spec is not None:
+                    recipe['codex'] = codex.describe_spec(codex_spec)
+            elif args.agent == 'codex':
+                if not args.allow_network and not getattr(args, 'image', None):
+                    raise ValueError(
+                        'codex host-login mode requires --image (Docker --network none with '
+                        'host egress allowlist proxy) or --allow-network (open track)'
+                    )
+                egress_proxy.parse_allowlist(getattr(args, 'egress_allow', None))
+                # Fail early if auth.json is missing before preparing/launching Docker.
+                source_home = codex.default_codex_home(codex_spec, getattr(args, 'codex_home', None))
+                if not (source_home / 'auth.json').is_file():
+                    raise ValueError(
+                        f'codex auth.json not found at {source_home / "auth.json"}; '
+                        'run `codex login` first or pass --codex-home <dir>'
+                    )
+                effective_model = args.model or codex_spec.alias_model or 'default'
+                effective_profile = getattr(args, 'codex_profile', None) or codex_spec.alias_profile
+                recipe = {'name': 'codex', 'model': effective_model, 'timeout': args.timeout,
+                          'network': args.allow_network,
+                          'network_mode': 'host' if args.allow_network else 'egress_allowlist',
+                          'network_track': 'open' if args.allow_network else 'closed',
+                          'auth_mode': 'host_login',
+                          'custom_config': bool(getattr(args, 'codex_copy_config', False) or effective_profile),
+                          'plan_first': False,
+                          'budget': {'max_llm_calls': args.max_llm_calls,
+                                     'max_total_tokens': args.max_total_tokens},
+                          'codex': codex.describe_spec(codex_spec)}
             else:
                 if not embench.llm_budget_flags_are_default(args):
                     raise ValueError('LLM budget flags require --llm-config')
@@ -459,7 +646,8 @@ def dispatch(args):
                                          self_test=self_test)
         if args.command == 'prepare':
             return {'run_id': run_id, 'instruction': instruction, 'workspace': str(root / 'work')}
-        print(f'OpenCode run: {run_id}', file=sys.stderr, flush=True)
+        label = 'Codex' if getattr(args, 'agent', 'opencode') == 'codex' else 'OpenCode'
+        print(f'{label} run: {run_id}', file=sys.stderr, flush=True)
         run_managed(root, instruction, args, cfg if args.llm_config else None,
                     platform_repo=platform_obj.root, image=runtime_image)
     if args.command in ('run', 'run-and-grade', 'submit'):
