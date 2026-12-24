@@ -405,6 +405,42 @@ class BenchmarkRunnerTest(unittest.TestCase):
         self.assertEqual(result["results"][0]["status"], "agent_error")
         self.assertEqual(result["results"][0]["reason"], "budget_exhausted")
         self.assertEqual(result["results"][0]["error"], "max_total_tokens reached")
+        self.assertTrue(result["results"][0]["budget_exhausted"])
+        self.assertFalse(result["results"][0]["forced_grade"])
+        self.assertEqual(result["results"][0]["grade_trigger"], "budget_exhausted")
+
+    def test_soft_landed_task_keeps_score_and_over_budget_annotation(self):
+        args = self.args("--tasks", "crc32", "--batch-id", "unit-soft")
+        report = self.default_report()
+        report.update({
+            "forced_grade": True,
+            "budget_exhausted": True,
+            "grade_trigger": "budget_exhausted",
+        })
+        scripts = {
+            "crc32": {
+                "report": report,
+                "usage": {
+                    "calls": 7, "input_tokens": 100, "cached_input_tokens": 20,
+                    "output_tokens": 10, "total_tokens": 110, "errors": 0,
+                    "budget_exhausted": True, "exhausted_reason": "max_total_tokens reached",
+                },
+            },
+        }
+        spawn, _state, _spawned = self.fake_spawn(scripts)
+        stream = io.StringIO()
+        with self.dispatch_with_mocks(args, spawn):
+            result = benchmark.dispatch(
+                args, spawn=spawn, stream=stream, sleep=lambda _seconds: None,
+                clock=lambda: 0.0,
+            )
+        record = result["results"][0]
+        self.assertEqual(record["status"], "passed")
+        self.assertAlmostEqual(record["score"], 100 * 0.5 / 1.005)
+        self.assertTrue(record["budget_exhausted"])
+        self.assertTrue(record["forced_grade"])
+        self.assertEqual(record["grade_trigger"], "budget_exhausted")
+        self.assertIn("score=49.75", stream.getvalue())
 
     def test_run_and_grade_platform_drift_skips_image_label_and_uses_digest(self):
         args = cli.parser().parse_args([

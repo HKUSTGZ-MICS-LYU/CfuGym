@@ -931,6 +931,18 @@ def _job_record(args, state: JobState, *, returncode: int | None, cancelled: boo
         except OSError:
             cleaned = False
     score = _task_score(args, report)
+    report_budget = isinstance(report, dict) and report.get("budget_exhausted") is True
+    usage_budget = isinstance(usage, dict) and usage.get("budget_exhausted") is True
+    budget_exhausted = report_budget or usage_budget
+    report_trigger = report.get("grade_trigger") if isinstance(report, dict) else None
+    if report_trigger not in ("budget_exhausted", "timeout"):
+        report_trigger = None
+    grade_trigger = report_trigger
+    if grade_trigger is None and budget_exhausted:
+        grade_trigger = "budget_exhausted"
+    if grade_trigger is None and status == "timeout":
+        grade_trigger = "timeout"
+    forced_grade = isinstance(report, dict) and report.get("forced_grade") is True
     return {
         "run_id": state.spec.run_id,
         "task": state.spec.task,
@@ -944,6 +956,9 @@ def _job_record(args, state: JobState, *, returncode: int | None, cancelled: boo
         "report": f"{state.spec.run_id}/{report_path.name}" if report_path is not None else None,
         **metrics,
         "score": score,
+        "budget_exhausted": budget_exhausted,
+        "forced_grade": forced_grade,
+        "grade_trigger": grade_trigger,
         "usage": usage,
         "elapsed_s": round(max(0.0, elapsed_s), 3),
         "exit_code": returncode,
@@ -970,6 +985,9 @@ def _cancelled_record(spec: JobSpec) -> dict:
         "speedup_x100": None,
         "num_cells": None,
         "score": None,
+        "budget_exhausted": False,
+        "forced_grade": False,
+        "grade_trigger": None,
         "correctness_ok": None,
         "timing_ok": None,
         "cost_ok": None,

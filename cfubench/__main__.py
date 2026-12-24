@@ -458,6 +458,45 @@ def run_managed(root: Path, instruction: str, args, cfg=None, platform_repo=None
                            check_ready=control.preview_ready)
 
 
+def _read_json_object(path: Path) -> dict:
+    try:
+        data = json.loads(Path(path).read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _soft_landing_trigger(root: Path, exc: Exception | None = None):
+    """Classify a solve that ran out of its wall-clock or token/call budget."""
+    agent = _read_json_object(Path(root) / 'agent.json')
+    usage_record = _read_json_object(Path(root) / 'llm_usage.json')
+    usage = usage_record.get('usage')
+    if not isinstance(usage, dict):
+        usage = usage_record
+    if (usage.get('budget_exhausted') is True
+            or agent.get('status') == 'budget_exhausted'
+            or agent.get('continuation_stop_reason') == 'budget_exhausted'):
+        return 'budget_exhausted'
+    if agent.get('status') == 'timeout' or agent.get('continuation_stop_reason') == 'timeout':
+        return 'timeout'
+    if exc is not None:
+        text = str(exc).lower()
+        if 'llm budget exhausted' in text or 'budget_exhausted' in text or 'out of tokens' in text:
+            return 'budget_exhausted'
+        if 'timeout' in text or 'timed out' in text:
+            return 'timeout'
+    return None
+
+
+def _soft_landing_provenance(trigger: str, *, forced_grade: bool) -> dict:
+    provenance = {'grade_trigger': trigger}
+    if trigger == 'budget_exhausted':
+        provenance['budget_exhausted'] = True
+    if forced_grade:
+        provenance['forced_grade'] = True
+    return provenance
+
+
 def _grade_environment_values(args):
     enabled = os.getenv('CFU_ISOLATED_SIM', '1') if args.isolated_sim is None else str(int(args.isolated_sim))
     if enabled not in ('0', '1'):
@@ -523,6 +562,9 @@ def dispatch(args):
         return baseline.dispatch(args)
     run_id = args.run_id or uuid4().hex
     root = runs.run_dir(run_id)
+    soft_trigger = None
+    forced_grade = False
+    provenance = None
     if args.command in ('prepare', 'run', 'run-and-grade'):
         task = embench.Task(args.task, args.hw_lang, args.cost_backend, fpga_part=args.fpga_part,
                             target_frequency_mhz=args.target_frequency_mhz, max_yosys_cells=args.max_yosys_cells,
@@ -648,23 +690,55 @@ def dispatch(args):
             return {'run_id': run_id, 'instruction': instruction, 'workspace': str(root / 'work')}
         label = 'Codex' if getattr(args, 'agent', 'opencode') == 'codex' else 'OpenCode'
         print(f'{label} run: {run_id}', file=sys.stderr, flush=True)
-        run_managed(root, instruction, args, cfg if args.llm_config else None,
-                    platform_repo=platform_obj.root, image=runtime_image)
+        try:
+            run_managed(root, instruction, args, cfg if args.llm_config else None,
+                        platform_repo=platform_obj.root, image=runtime_image)
+        except (ValueError, RuntimeError) as exc:
+            if args.command != 'run-and-grade':
+                raise
+            soft_trigger = _soft_landing_trigger(root, exc)
+            if soft_trigger is None:
+                raise
+        if args.command == 'run-and-grade' and soft_trigger is None:
+            soft_trigger = _soft_landing_trigger(root)
     if args.command in ('run', 'run-and-grade', 'submit'):
-        if args.command in ('run', 'run-and-grade') and (root / 'submission.json').exists():
+        had_submission = (root / 'submission.json').exists()
+        if args.command in ('run', 'run-and-grade') and had_submission:
             receipt = runs.replay(root)[1]
         else:
-            receipt = runs.seal(root)
+            try:
+                receipt = runs.seal(
+                    root, require_agent=not (soft_trigger is not None and args.command == 'run-and-grade')
+                )
+            except ValueError as exc:
+                if soft_trigger is not None and args.command == 'run-and-grade':
+                    raise ValueError(
+                        f'soft landing seal failed after {soft_trigger}: {exc}'
+                    ) from exc
+                raise
+            forced_grade = bool(
+                soft_trigger is not None
+                and args.command == 'run-and-grade'
+                and not had_submission
+            )
+        if soft_trigger is not None and args.command == 'run-and-grade':
+            provenance = _soft_landing_provenance(soft_trigger, forced_grade=forced_grade)
         if args.command != 'run-and-grade':
             return {'run_id': run_id, 'status': 'sealed', 'candidate_digest': receipt['candidate_digest']}
     from . import grading
     if args.command == 'run-and-grade':
         from . import docker_grade
+        grade_kwargs = {
+            'image': runtime_image or args.image,
+            'grade_timeout': args.grade_timeout,
+            'allow_platform_drift': args.allow_platform_drift,
+        }
+        if provenance is not None:
+            grade_kwargs['provenance'] = provenance
         with grade_environment(args):
-            report = docker_grade.grade(
-                root, image=runtime_image or args.image, grade_timeout=args.grade_timeout,
-                allow_platform_drift=args.allow_platform_drift,
-            )
+            report = docker_grade.grade(root, **grade_kwargs)
+        if provenance is not None and isinstance(report, dict):
+            report = {**report, **provenance}
     else:
         with grade_environment(args):
             if args.command == 'grade' and getattr(args, 'image', None):

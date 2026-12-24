@@ -153,7 +153,7 @@ def check_sources(task, evaluation, sources):
     return report
 
 
-def grade(root, *, execute=False, allow_platform_drift=False):
+def grade(root, *, execute=False, allow_platform_drift=False, provenance=None):
     task, receipt, sources = runs.replay(root)
     evaluation = 'bench_' + uuid4().hex
     task_record = json.loads((root / 'task.json').read_text())
@@ -171,6 +171,8 @@ def grade(root, *, execute=False, allow_platform_drift=False):
     report.update(runs.network_metadata(root))
     if task_record.get('platform'):
         report['platform'] = task_record['platform']
+    if isinstance(provenance, dict):
+        report.update(provenance)
     try:
         if execute:
             report['sim_protocol'] = isolated_sim.protocol()

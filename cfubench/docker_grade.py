@@ -613,7 +613,8 @@ def _publish(root, report):
     return report
 
 
-def grade(root, *, image, grade_timeout=3600, allow_platform_drift=False, track=None):
+def grade(root, *, image, grade_timeout=3600, allow_platform_drift=False, track=None,
+          provenance=None):
     root = Path(root)
     if isinstance(grade_timeout, bool) or not isinstance(grade_timeout, int) or grade_timeout <= 0:
         raise ValueError("grade timeout must be a positive integer")
@@ -641,6 +642,8 @@ def grade(root, *, image, grade_timeout=3600, allow_platform_drift=False, track=
     base = _base_report(task, receipt, task_record, evaluation, actual_image,
                         allow_platform_drift, track)
     base.update(runs.network_metadata(root))
+    if isinstance(provenance, dict):
+        base.update(provenance)
     try:
         state, pending = grading._check_state(task, evaluation, sources)
     except grading.InvalidSubmission as exc:

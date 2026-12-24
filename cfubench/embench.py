@@ -147,7 +147,11 @@ class Task:
                     'for this round to receive bounded host-judge feedback and improve PPA in '
                     'later rounds. Do not leave an unsealed candidate when the budget or timeout '
                     'is near. A normal exit also seals the current files if you did not submit '
-                    'explicitly; no Git commit or report is required.\n\n'
+                    'explicitly; no Git commit or report is required. Wall-clock or token/call '
+                    'budget exhaustion also attempts a host soft landing: if the current workspace '
+                    'passes submission validation it is auto-sealed and graded, and the result is '
+                    'marked as over-budget alongside any score; an invalid workspace still scores '
+                    '0.\n\n'
                 )
                 workflow_step4 = (
                     '4. Validate this round\'s candidate with public checks and seal it with '
@@ -162,7 +166,10 @@ class Task:
                     'verified, highest-PPA candidate before the budget or timeout ends. Do not '
                     'leave an unsealed candidate when the budget or timeout is near. A normal '
                     'exit also seals the current files if you did not submit explicitly; no Git '
-                    'commit or report is required.\n\n'
+                    'commit or report is required. Wall-clock or token/call budget exhaustion also '
+                    'attempts a host soft landing: if the current workspace passes submission '
+                    'validation it is auto-sealed and graded, and the result is marked as '
+                    'over-budget alongside any score; an invalid workspace still scores 0.\n\n'
                 )
                 workflow_step4 = (
                     '4. Consolidate and seal your best verified, highest-PPA candidate with '
@@ -178,7 +185,10 @@ class Task:
                 'Use `bench submit` to seal your final verified answer before the budget or '
                 'timeout ends. Do not leave an unsealed candidate when the budget or timeout is '
                 'near. A normal exit also seals the current files if you did not submit '
-                'explicitly; no Git commit or report is required.\n\n'
+                'explicitly; no Git commit or report is required. Wall-clock or token/call '
+                'budget exhaustion also attempts a host soft landing: if the current workspace '
+                'passes submission validation it is auto-sealed and graded, and the result is '
+                'marked as over-budget alongside any score; an invalid workspace still scores 0.\n\n'
             )
             workflow_step4 = (
                 '4. Refine within your budget only when measurements show clear PPA headroom '

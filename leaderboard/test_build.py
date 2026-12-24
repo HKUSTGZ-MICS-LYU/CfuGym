@@ -176,6 +176,39 @@ class LeaderboardTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'passed result must not include a reason'):
             build.task_result(dict(self.vivado_record(), reason='speedup_floor'), None, 'vivado')
 
+    def test_soft_landed_over_budget_annotations_keep_the_score(self):
+        annotations = dict(
+            budget_exhausted=True, forced_grade=True, grade_trigger='budget_exhausted',
+        )
+        entry = json.loads(json.dumps(self.entry))
+        entry['results']['nettle-sha256'].update(annotations)
+        naive = build.summarize(entry, self.preset, 'naive_yosys')
+        result = naive['results']['nettle-sha256']
+        self.assertEqual(result['status'], 'passed')
+        self.assertAlmostEqual(result['score'], 50 / 1.1)
+        self.assertEqual(result['budget_exhausted'], True)
+        self.assertEqual(result['forced_grade'], True)
+        self.assertEqual(result['grade_trigger'], 'budget_exhausted')
+        vivado_entry = self.vivado_entry(**annotations)
+        vivado = build.summarize(vivado_entry, self.preset, 'vivado')
+        result = vivado['results']['nettle-sha256']
+        self.assertEqual(result['status'], 'passed')
+        self.assertGreater(result['score'], 0)
+        self.assertEqual(result['budget_exhausted'], True)
+        self.assertEqual(result['grade_trigger'], 'budget_exhausted')
+
+        timeout_entry = json.loads(json.dumps(self.entry))
+        timeout_entry['results']['nettle-sha256'].update(
+            forced_grade=True, grade_trigger='timeout'
+        )
+        timeout = build.summarize(timeout_entry, self.preset, 'naive_yosys')
+        self.assertEqual(timeout['results']['nettle-sha256']['grade_trigger'], 'timeout')
+        for bad in (dict(budget_exhausted='yes'), dict(forced_grade=1),
+                    dict(grade_trigger='unknown')):
+            record = dict(self.first, **bad)
+            with self.assertRaises(ValueError):
+                build.task_result(record, None, 'naive_yosys')
+
     def test_vivado_rule_derives_fmax_effective_speedup_and_area_score(self):
         self.entry['results']['nettle-sha256'] = self.vivado_record()
         row = build.summarize(self.entry, self.preset, 'vivado')

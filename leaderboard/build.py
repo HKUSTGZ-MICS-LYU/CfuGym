@@ -184,6 +184,26 @@ def _result_reason(record, status):
     return reason
 
 
+def _result_annotations(record):
+    annotations = {}
+    for field in ('budget_exhausted', 'forced_grade'):
+        if field not in record:
+            continue
+        value = record[field]
+        if not isinstance(value, bool):
+            raise ValueError(f'{field} must be a boolean')
+        if value:
+            annotations[field] = True
+    trigger = record.get('grade_trigger')
+    if trigger is not None:
+        if trigger not in ('budget_exhausted', 'timeout'):
+            raise ValueError('grade_trigger must be budget_exhausted or timeout')
+        annotations['grade_trigger'] = trigger
+    if annotations.get('budget_exhausted') and 'grade_trigger' not in annotations:
+        annotations['grade_trigger'] = 'budget_exhausted'
+    return annotations
+
+
 def task_result(record, prices, rule=DEFAULT_RULE, baselines=None):
     if rule not in RULE_ORDER:
         raise ValueError(f'unknown scoring rule: {rule}')
@@ -193,6 +213,7 @@ def task_result(record, prices, rule=DEFAULT_RULE, baselines=None):
     if status not in STATUSES:
         raise ValueError(f'undecided or unknown status: {status}')
     reason = _result_reason(record, status)
+    annotations = _result_annotations(record)
     if rule == 'naive_yosys':
         speed = cells = None
         score = 0
@@ -203,11 +224,11 @@ def task_result(record, prices, rule=DEFAULT_RULE, baselines=None):
                 raise ValueError('passed result contradicts v1 gates')
             score = 100 * (1 - 1 / speed) / (1 + cells / LIMIT)
         return dict(status=status, score=score, speed=speed, cells=cells,
-                    reason=reason,
+                    reason=reason, **annotations,
                     **_usage_result(record, prices))
     if status == 'passed':
-        return _vivado_passed_result(record, prices, baselines)
-    return dict(**_vivado_empty_result(status), reason=reason,
+        return dict(_vivado_passed_result(record, prices, baselines), **annotations)
+    return dict(**_vivado_empty_result(status), reason=reason, **annotations,
                 **_usage_result(record, prices))
 
 

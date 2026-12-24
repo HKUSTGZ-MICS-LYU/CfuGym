@@ -444,8 +444,15 @@ class GradeCommandTest(unittest.TestCase):
              mock.patch.object(docker_grade.grading, "_check_state",
                                side_effect=docker_grade.grading.InvalidSubmission("bad")), \
              mock.patch.object(docker_grade.subprocess, "run") as run:
-            report = docker_grade.grade(root, image="cfubench/solver:test")
+            report = docker_grade.grade(
+                root, image="cfubench/solver:test",
+                provenance={"budget_exhausted": True, "forced_grade": True,
+                            "grade_trigger": "budget_exhausted"},
+            )
         self.assertEqual((report["status"], report["reason"]), ("invalid", "bad"))
+        self.assertTrue(report["budget_exhausted"])
+        self.assertTrue(report["forced_grade"])
+        self.assertEqual(report["grade_trigger"], "budget_exhausted")
         run.assert_not_called()
 
     def test_grade_rejects_host_platform_snapshot_drift(self):

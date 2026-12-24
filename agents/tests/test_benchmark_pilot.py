@@ -147,6 +147,106 @@ class PilotTest(unittest.TestCase):
         self.assertEqual(result['status'], 'passed')
         self.assertEqual(result['result'], str(runs.run_dir('cascade-demo') / 'bench_cascade.json'))
 
+    def test_run_and_grade_soft_lands_on_budget_or_timeout(self):
+        platform = self.base / 'platform'
+        platform.mkdir(exist_ok=True)
+        for trigger in ('budget_exhausted', 'timeout'):
+            with self.subTest(trigger=trigger):
+                run_id = f'soft-{trigger}'
+                args = cli.parser().parse_args([
+                    'run-and-grade', '--task', 'crc32', '--hw-lang', 'verilog',
+                    '--model', 'local/fake', '--image', 'cfubench/solver:test',
+                    '--run-id', run_id, '--grade-timeout', '1800',
+                ])
+                seen = {}
+
+                def run_agent(root, instruction, round_args, cfg=None,
+                              platform_repo=None, image=None):
+                    self.edit(root)
+                    if trigger == 'budget_exhausted':
+                        (root / 'agent.json').write_text(json.dumps(
+                            {'status': 'agent_error', 'exit_code': 137}
+                        ))
+                        (root / 'llm_usage.json').write_text(json.dumps({
+                            'usage': {
+                                'budget_exhausted': True,
+                                'exhausted_reason': 'max_total_tokens reached (20034257/20000000)',
+                            },
+                        }))
+                        raise RuntimeError(
+                            'LLM budget exhausted: max_total_tokens reached '
+                            '(20034257/20000000)'
+                        )
+                    (root / 'agent.json').write_text(json.dumps({
+                        'status': 'timeout', 'exit_code': None,
+                    }))
+                    raise ValueError('OpenCode timeout; inspect private logs')
+
+                def grade(root, **kwargs):
+                    seen['kwargs'] = kwargs
+                    return {
+                        'evaluation_id': 'bench_soft_landing',
+                        'status': 'passed',
+                        'candidate_digest': 'sha256:candidate',
+                        'gates': {},
+                    }
+
+                with mock.patch.object(
+                    platform_snapshot, 'ensure_snapshot',
+                    return_value=SimpleNamespace(digest='sha256:fixture', root=platform),
+                ), mock.patch.object(
+                    opencode, 'docker_image_digest', return_value='sha256:image'
+                ), mock.patch.object(
+                    cli, 'run_managed', side_effect=run_agent
+                ), mock.patch.object(
+                    docker_grade, 'grade', side_effect=grade
+                ):
+                    result = cli.dispatch(args)
+                provenance = seen['kwargs']['provenance']
+                self.assertEqual(provenance['grade_trigger'], trigger)
+                self.assertTrue(provenance['forced_grade'])
+                if trigger == 'budget_exhausted':
+                    self.assertTrue(provenance['budget_exhausted'])
+                else:
+                    self.assertNotIn('budget_exhausted', provenance)
+                self.assertEqual(result['status'], 'passed')
+                self.assertTrue(result['forced_grade'])
+                self.assertEqual(result['grade_trigger'], trigger)
+                root = runs.run_dir(run_id)
+                self.assertTrue((root / 'submission.json').is_file())
+
+    def test_soft_landing_invalid_workspace_is_not_graded(self):
+        platform = self.base / 'platform-soft-invalid'
+        platform.mkdir()
+        args = cli.parser().parse_args([
+            'run-and-grade', '--task', 'crc32', '--hw-lang', 'verilog',
+            '--model', 'local/fake', '--image', 'cfubench/solver:test',
+            '--run-id', 'soft-invalid', '--grade-timeout', '1800',
+        ])
+
+        def run_agent(root, instruction, round_args, cfg=None,
+                      platform_repo=None, image=None):
+            (root / 'agent.json').write_text(json.dumps({'status': 'agent_error'}))
+            (root / 'llm_usage.json').write_text(json.dumps({
+                'usage': {'budget_exhausted': True},
+            }))
+            raise RuntimeError('LLM budget exhausted: max_total_tokens reached')
+
+        with mock.patch.object(
+            platform_snapshot, 'ensure_snapshot',
+            return_value=SimpleNamespace(digest='sha256:fixture', root=platform),
+        ), mock.patch.object(
+            opencode, 'docker_image_digest', return_value='sha256:image'
+        ), mock.patch.object(
+            cli, 'run_managed', side_effect=run_agent
+        ), mock.patch.object(
+            docker_grade, 'grade'
+        ) as grade:
+            with self.assertRaisesRegex(ValueError, 'soft landing seal failed after budget_exhausted'):
+                cli.dispatch(args)
+        grade.assert_not_called()
+        self.assertFalse((runs.run_dir('soft-invalid') / 'submission.json').exists())
+
     def test_run_and_grade_requires_image_and_maps_sim_environment(self):
         with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
             cli.parser().parse_args(['run-and-grade', '--task', 'crc32', '--model', 'local/fake'])
@@ -341,6 +441,7 @@ class PilotTest(unittest.TestCase):
             'Do not leave an unsealed candidate',
             'A sealed submission is required for scoring',
             'ONLY ONE official submission',
+            'host soft landing',
             'strong PPA design',
             'Use /scratch for scratch files',
             'public verifier stub',
@@ -410,6 +511,28 @@ class PilotTest(unittest.TestCase):
                                side_effect=grading.InvalidSubmission('stop')):
             report = grading.grade(root, execute=True, allow_platform_drift=True)
         self.assertEqual(report['status'], 'invalid')
+
+    def test_grade_keeps_soft_landing_provenance_in_report(self):
+        root = self.prepare()
+        self.edit(root)
+        runs.seal(root)
+        provenance = {
+            'budget_exhausted': True,
+            'forced_grade': True,
+            'grade_trigger': 'budget_exhausted',
+        }
+        with mock.patch.object(
+            grading, '_check_state', side_effect=grading.InvalidSubmission('invalid')
+        ):
+            report = grading.grade(root, provenance=provenance)
+        self.assertEqual(report['status'], 'invalid')
+        self.assertTrue(report['budget_exhausted'])
+        self.assertTrue(report['forced_grade'])
+        self.assertEqual(report['grade_trigger'], 'budget_exhausted')
+        saved = json.loads(Path(
+            root / f"{report['evaluation_id']}.json"
+        ).read_text())
+        self.assertEqual(saved['grade_trigger'], 'budget_exhausted')
 
     def test_control_broker_check_then_submit_freezes_answer(self):
         root = self.prepare()

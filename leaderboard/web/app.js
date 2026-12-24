@@ -111,12 +111,31 @@ function failureReasonLabel(reason) {
 }
 function statusTitle(record) {
   const label = statusLabel(record.status);
-  return record.reason ? `${label} · ${record.reason}` : label;
+  const parts = [record.reason ? `${label} · ${record.reason}` : label];
+  if (record.budget_exhausted || record.grade_trigger === 'budget_exhausted') {
+    parts.push('budget exhausted');
+  } else if (record.grade_trigger === 'timeout') {
+    parts.push('out of time');
+  }
+  if (record.forced_grade) parts.push('auto-sealed and graded');
+  return parts.join(' · ');
 }
 function statusCell(record) {
   const label = esc(statusLabel(record.status));
   if (!record.reason) return label;
   return `<span class="status-main">${label}</span><small class="reason" title="reason: ${esc(record.reason)}">${esc(failureReasonLabel(record.reason))}</small>`;
+}
+function budgetFlag(record) {
+  if (!record) return '';
+  const exhausted = record.budget_exhausted === true || record.grade_trigger === 'budget_exhausted';
+  const timedOut = record.grade_trigger === 'timeout';
+  if (!exhausted && !timedOut) return '';
+  if (record.status === 'budget_exhausted' || record.status === 'timeout') return '';
+  const label = exhausted ? 'out of tokens' : 'out of time';
+  const detail = record.forced_grade
+    ? `auto-sealed and graded after ${exhausted ? 'token/call budget exhaustion' : 'wall-clock timeout'}`
+    : (exhausted ? 'budget exhausted' : 'wall-clock timeout');
+  return `<span class="budget-flag" title="${esc(detail)}">${esc(label)}</span>`;
 }
 const metric = (key, value, ruleId = board.rule_order[0]) => {
   if (value == null) return 'N/A';
@@ -219,7 +238,9 @@ function matrix(rows, ruleId) {
   return `<div class="scroll"><table class="matrix"><thead><tr><th>Benchmark</th>${rows.map(e => `<th>${modelLabel(e)}<small>${configLabel(e)}</small><small>${esc(e.provider ?? '—')}</small>${variantToggle(e, ruleId, true)}</th>`).join('')}</tr></thead>
     <tbody>${tasks.map(t => `<tr><th>${t}${weights ? ` <small>Weight ${weights[t]}</small>` : ''}</th>${rows.map(e => {
       const r = e.results[t];
-      const cell = r.status === 'passed' ? metric('score', r.score, ruleId) : statusCell(r);
+      const cell = r.status === 'passed'
+        ? `${metric('score', r.score, ruleId)}${budgetFlag(r)}`
+        : `${statusCell(r)}${budgetFlag(r)}`;
       return `<td><button data-id="${e.id}" data-task="${t}" style="--weight:${r.score}%" title="${t} · ${esc(e.model)} · ${esc(statusTitle(r))}">${cell}</button></td>`;
     }).join('')}</tr>`).join('')}</tbody></table></div>`;
 }
@@ -316,7 +337,12 @@ function details(id, task, ruleId) {
   const state = ruleState[ruleId];
   const e = rule.suites[state.preset].entries[id];
   const taskKeys = taskColumns[rule.kind];
-  const taskCells = Object.entries(e.results).map(([name, r]) => `<tr class="${name === task ? 'selected' : ''}"><td>${name}</td><td class="${r.status === 'passed' ? 'pass' : 'fail'}">${statusCell(r)}</td>${taskKeys.map(k => `<td>${k === 'input_tokens' ? inputTokens(r.input_tokens, r.cached_input_tokens, r.cache_ratio) : metric(k, r[k], ruleId)}</td>`).join('')}</tr>`).join('');
+  const taskCells = Object.entries(e.results).map(([name, r]) => `<tr class="${name === task ? 'selected' : ''}"><td>${name}</td><td class="${r.status === 'passed' ? 'pass' : 'fail'}">${statusCell(r)}${r.status === 'passed' ? '' : budgetFlag(r)}</td>${taskKeys.map(k => {
+    const value = k === 'input_tokens'
+      ? inputTokens(r.input_tokens, r.cached_input_tokens, r.cache_ratio)
+      : metric(k, r[k], ruleId);
+    return `<td>${value}${k === 'score' && r.status === 'passed' ? budgetFlag(r) : ''}</td>`;
+  }).join('')}</tr>`).join('');
   const stats = [
     `<strong>${label(state.preset)} · ${metric('score', e.score, ruleId)} pts</strong>`,
     `<span>${metric('passed', e.passed, ruleId)} passed</span>`,
@@ -342,14 +368,14 @@ function exportCSV(ruleId) {
     ? ['raw_speedup', 'effective_speedup', 'fmax_mhz', 'freq_factor', 'setup_slack_ns',
        'hold_slack_ns', 'area_score', 'lut', 'ff', 'bram_36k', 'dsp']
     : ['speedup', 'num_cells'];
-  const header = ['source', 'suite', 'rule', 'rank', 'model', 'provider', ...filterKeys, ...Object.keys(columns), 'task', 'status', 'task_reason', 'task_score', ...taskCols, 'task_input_tokens', 'task_output_tokens', 'task_cost_usd', 'cached_input_tokens', 'cache_ratio', 'task_cached_input_tokens', 'task_cache_ratio'];
+  const header = ['source', 'suite', 'rule', 'rank', 'model', 'provider', ...filterKeys, ...Object.keys(columns), 'task', 'status', 'task_reason', 'task_score', 'task_budget_exhausted', 'task_forced_grade', 'task_grade_trigger', ...taskCols, 'task_input_tokens', 'task_output_tokens', 'task_cost_usd', 'cached_input_tokens', 'cache_ratio', 'task_cached_input_tokens', 'task_cache_ratio'];
   const rows = [header];
   for (const e of state.visible) for (const [t, r] of Object.entries(e.results)) {
     const taskValues = rule.kind === 'vivado'
       ? [r.raw_speed, r.speed, r.fmax_mhz, r.freq_factor, r.setup_slack_ns, r.hold_slack_ns,
          r.area_score, r.lut, r.ff, r.bram_36k, r.dsp]
       : [r.speed, r.cells];
-    rows.push(['reviewed', state.preset, rule.label, e.rank, e.model, e.provider ?? '', ...filterKeys.map(k => e[k]), ...Object.keys(columns).map(k => e[k]), t, r.status, r.reason ?? '', r.score, ...taskValues, r.input_tokens, r.output_tokens, r.cost, e.cached_input_tokens, e.cache_ratio, r.cached_input_tokens, r.cache_ratio]);
+    rows.push(['reviewed', state.preset, rule.label, e.rank, e.model, e.provider ?? '', ...filterKeys.map(k => e[k]), ...Object.keys(columns).map(k => e[k]), t, r.status, r.reason ?? '', r.score, r.budget_exhausted === true, r.forced_grade === true, r.grade_trigger ?? '', ...taskValues, r.input_tokens, r.output_tokens, r.cost, e.cached_input_tokens, e.cache_ratio, r.cached_input_tokens, r.cache_ratio]);
   }
   const quote = v => '"' + String(v ?? '').replace(/^\s*[=+@-]/, "'$&").replaceAll('"', '""') + '"';
   const csv = rows.map(row => row.map(quote).join(',')).join('\r\n');

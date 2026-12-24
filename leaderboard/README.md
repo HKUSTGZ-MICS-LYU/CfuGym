@@ -184,6 +184,14 @@ Yosys and Vivado results separately.
   `budget_exhausted` for the token/call budget (20M tokens by default). Use
   `no_submission` only when an agent finishes without sealing and neither
   budget was exhausted. Keep the usage for all failed attempts.
+- If the host soft-lands a budget-exhausted or timed-out solve by auto-sealing
+  the current valid workspace and grading it, keep its graded `status` and
+  score and add optional task annotations: `"budget_exhausted": true` when the
+  token/call budget was exhausted, `"forced_grade": true` when the host sealed
+  and graded without an explicit `bench submit`, and `"grade_trigger":
+  "budget_exhausted"` or `"timeout"` for which limit fired. The leaderboard
+  shows the out-of-tokens/out-of-time marker alongside the score (including
+  passed soft-landed tasks) and exports the fields to CSV.
 - Use proxy `usage` including cached tokens in the input total; `prices` are
   snapshot USD per million tokens. Omit unknown prices or usage for **N/A**.
   Include failed attempts. The leaderboard shows summed `input_tokens` (cached
