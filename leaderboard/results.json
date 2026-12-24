@@ -500,6 +500,71 @@
         }
       },
       {
+        "model": "Qwen4-Max-SPOT",
+        "provider": "CodeFuse / glink",
+        "agent": "opencode",
+        "language": "spinal",
+        "reasoning_effort": "off",
+        "plan_first": false,
+        "results": {
+          "nettle-sha256": {
+            "status": "passed",
+            "usage": {
+              "input_tokens": 8657334,
+              "cached_input_tokens": 7555840,
+              "output_tokens": 87348
+            },
+            "reference_cycles": 13876,
+            "cfu_cycles": 3689,
+            "num_cells": 17757
+          },
+          "tarfind": {
+            "status": "passed",
+            "usage": {
+              "input_tokens": 5934906,
+              "cached_input_tokens": 5383680,
+              "output_tokens": 64909
+            },
+            "reference_cycles": 5676,
+            "cfu_cycles": 963,
+            "num_cells": 11309
+          },
+          "wikisort": {
+            "status": "passed",
+            "usage": {
+              "input_tokens": 12104179,
+              "cached_input_tokens": 10906368,
+              "output_tokens": 153145
+            },
+            "reference_cycles": 2011625,
+            "cfu_cycles": 627068,
+            "num_cells": 42876
+          },
+          "xgboost": {
+            "status": "passed",
+            "usage": {
+              "input_tokens": 12528653,
+              "cached_input_tokens": 11436544,
+              "output_tokens": 103103
+            },
+            "reference_cycles": 11243354,
+            "cfu_cycles": 1319592,
+            "num_cells": 8437
+          },
+          "picojpeg": {
+            "status": "passed",
+            "usage": {
+              "input_tokens": 17575203,
+              "cached_input_tokens": 16209408,
+              "output_tokens": 178012
+            },
+            "reference_cycles": 2348865,
+            "cfu_cycles": 787703,
+            "num_cells": 33402
+          }
+        }
+      },
+      {
         "model": "Qwen4-Max",
         "provider": "Qianwen AI",
         "agent": "opencode",
