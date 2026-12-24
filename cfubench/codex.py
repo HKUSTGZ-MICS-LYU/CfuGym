@@ -34,9 +34,17 @@ import os
 import sys
 import time
 
-LOG = "/home/agent/.codex/cfubench_model_requests.jsonl"
+LOG = os.path.join(os.path.dirname(os.path.abspath(__file__)), "cfubench_model_requests.jsonl")
 MAX_CALLS = __MAX_CALLS__
 MAX_TOKENS = __MAX_TOKENS__
+TIMEOUT_S = __TIMEOUT_S__
+START_EPOCH = __START_EPOCH__
+BUDGET_TIER_ACTIONS = {
+    25: "Continue productive work, but keep exploratory loops short and avoid unnecessary repeated checks.",
+    50: "Prioritize converging: avoid repeated full-task selftests or broad exploration, keep only essential checks, and move toward a valid candidate.",
+    75: "Enter the finalization window: stop opening new design directions, verify the best candidate, and prepare to call `bench submit`.",
+    90: "Urgent: seal the best valid candidate with `bench submit` now and avoid further optimization.",
+}
 
 
 def _append(record):
@@ -79,6 +87,25 @@ def _usage():
     return calls, tokens
 
 
+def _last_reminder_tier():
+    tier = 0
+    try:
+        with open(LOG, "r", encoding="utf-8") as stream:
+            for line in stream:
+                try:
+                    event = json.loads(line)
+                except ValueError:
+                    continue
+                if not isinstance(event, dict) or event.get("kind") != "reminder":
+                    continue
+                value = event.get("tier")
+                if isinstance(value, int) and not isinstance(value, bool):
+                    tier = max(tier, value)
+    except OSError:
+        pass
+    return tier
+
+
 try:
     raw = sys.stdin.read()
     event = json.loads(raw) if raw.strip() else {}
@@ -99,6 +126,40 @@ if name == "PreModelRequest":
         # Keep the model request from starting while the host supervisor
         # observes the block event and terminates this turn.
         time.sleep(30)
+elif name == "PostToolUse":
+    calls, tokens = _usage()
+    ratios = []
+    if MAX_CALLS > 0:
+        ratios.append(calls / float(MAX_CALLS))
+    if MAX_TOKENS > 0:
+        ratios.append(tokens / float(MAX_TOKENS))
+    if TIMEOUT_S > 0:
+        ratios.append(max(0.0, (time.time() - START_EPOCH) / float(TIMEOUT_S)))
+    progress = max(ratios) if ratios else 0.0
+    tier = 0
+    if progress >= 0.25:
+        tier = 25
+    if progress >= 0.50:
+        tier = 50
+    if progress >= 0.75:
+        tier = 75
+    if progress >= 0.90:
+        tier = 90
+    if tier and tier > _last_reminder_tier():
+        _append({"kind": "reminder", "tier": tier})
+        notice = (
+            f"[cfubench host budget reminder] Host budget progress has reached the {tier}% "
+            "consumed milestone across wall-clock time, total tokens, or LLM calls. "
+            "This is a host-injected context notice, not a user request. "
+            f"{BUDGET_TIER_ACTIONS[tier]} "
+            "Do not hard-code expected results or weaken verification."
+        )
+        print(json.dumps({
+            "hookSpecificOutput": {
+                "hookEventName": "PostToolUse",
+                "additionalContext": notice,
+            },
+        }), flush=True)
 elif name == "PostModelRequest":
     _append({
         "kind": "post",
@@ -676,17 +737,30 @@ def budget_config_args(
             'hooks.PostModelRequest=[{hooks=[{type="command",'
             f'command="{command}",timeout=10}}]}}]'
         )
+        post_tool = (
+            'hooks.PostToolUse=[{hooks=[{type="command",'
+            f'command="{command}",timeout=10}}]}}]'
+        )
         argv += [
             "-c",
             pre,
             "-c",
             post,
+            "-c",
+            post_tool,
             "--dangerously-bypass-hook-trust",
         ]
     return argv
 
 
-def install_budget_hook(home: Path, *, max_llm_calls: int, max_total_tokens: int) -> Path:
+def install_budget_hook(
+    home: Path,
+    *,
+    max_llm_calls: int,
+    max_total_tokens: int,
+    timeout_s: float = 0.0,
+    start_epoch: float | None = None,
+) -> Path:
     codex_dir = Path(home) / ".codex"
     codex_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
     script_path = codex_dir / "cfubench_model_hook.py"
@@ -694,6 +768,9 @@ def install_budget_hook(home: Path, *, max_llm_calls: int, max_total_tokens: int
         _MODEL_HOOK_SCRIPT
         .replace("__MAX_CALLS__", str(int(max_llm_calls)))
         .replace("__MAX_TOKENS__", str(int(max_total_tokens)))
+        .replace("__TIMEOUT_S__", repr(float(timeout_s)))
+        .replace("__START_EPOCH__", repr(float(start_epoch if start_epoch is not None
+                                                  else time.time())))
     )
     script_path.write_text(script, encoding="utf-8")
     os.chmod(script_path, 0o700)
@@ -1221,11 +1298,24 @@ def solve(
     budget_enabled = auth_mode == "host_login" and (
         max_llm_calls > 0 or max_total_tokens > 0
     )
+    hook_timeout = (
+        float(timeout)
+        if isinstance(timeout, (int, float)) and not isinstance(timeout, bool)
+        and timeout > 0 else 0.0
+    )
+    if deadline is not None:
+        remaining = max(0.0, deadline - time.monotonic())
+        hook_timeout = remaining if hook_timeout <= 0 else min(hook_timeout, remaining)
+    hook_start_epoch = time.time()
     model_log_path = None
     model_usage_log = None
     if budget_enabled:
         model_log_path = install_budget_hook(
-            home, max_llm_calls=max_llm_calls, max_total_tokens=max_total_tokens
+            home,
+            max_llm_calls=max_llm_calls,
+            max_total_tokens=max_total_tokens,
+            timeout_s=hook_timeout,
+            start_epoch=hook_start_epoch,
         )
         model_usage_log = _ModelUsageLog(model_log_path)
 

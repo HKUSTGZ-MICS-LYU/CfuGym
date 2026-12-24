@@ -7,8 +7,11 @@ import os
 from pathlib import Path
 import socket
 import stat
+import subprocess
+import sys
 import tempfile
 import threading
+import time
 from types import SimpleNamespace
 import unittest
 from unittest import mock
@@ -380,6 +383,7 @@ class CodexAdapterTest(unittest.TestCase):
         self.assertIn("--dangerously-bypass-hook-trust", budget_args)
         self.assertTrue(any("hooks.PreModelRequest=" in arg for arg in budget_args))
         self.assertTrue(any("hooks.PostModelRequest=" in arg for arg in budget_args))
+        self.assertTrue(any("hooks.PostToolUse=" in arg for arg in budget_args))
         argv = codex.build_exec_args(
             model="m", extra_args=["--effort", "low"], budget_args=budget_args
         )
@@ -390,6 +394,62 @@ class CodexAdapterTest(unittest.TestCase):
         )
         self.assertIn("resume", resumed)
         self.assertIn("--dangerously-bypass-hook-trust", resumed)
+
+    def test_budget_hook_injects_post_tool_reminders_once_per_tier(self):
+        home = self.base / "hook-home"
+        log = codex.install_budget_hook(
+            home, max_llm_calls=0, max_total_tokens=100,
+            timeout_s=0.0, start_epoch=time.time(),
+        )
+        script = home / ".codex/cfubench_model_hook.py"
+
+        def post_tool():
+            result = subprocess.run(
+                [sys.executable, str(script)],
+                input=json.dumps({"hook_event_name": "PostToolUse"}),
+                text=True, capture_output=True, check=False,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            return result.stdout
+
+        def add_tokens(total):
+            with log.open("a", encoding="utf-8") as stream:
+                stream.write(json.dumps({
+                    "kind": "post", "status": "completed",
+                    "token_usage": {"total_tokens": total},
+                }) + "\n")
+
+        add_tokens(20)
+        self.assertEqual(post_tool().strip(), "")
+        add_tokens(10)
+        first = post_tool()
+        payload = json.loads(first)
+        self.assertEqual(
+            payload["hookSpecificOutput"]["hookEventName"], "PostToolUse"
+        )
+        self.assertIn("[cfubench host budget reminder]", payload["hookSpecificOutput"]["additionalContext"])
+        self.assertIn("25% consumed milestone", payload["hookSpecificOutput"]["additionalContext"])
+        self.assertEqual(post_tool().strip(), "")
+        add_tokens(30)
+        second = json.loads(post_tool())
+        self.assertIn("50% consumed milestone", second["hookSpecificOutput"]["additionalContext"])
+
+        timed_home = self.base / "hook-time"
+        codex.install_budget_hook(
+            timed_home, max_llm_calls=0, max_total_tokens=0,
+            timeout_s=100.0, start_epoch=time.time() - 80.0,
+        )
+        timed_script = timed_home / ".codex/cfubench_model_hook.py"
+        timed = subprocess.run(
+            [sys.executable, str(timed_script)],
+            input=json.dumps({"hook_event_name": "PostToolUse"}),
+            text=True, capture_output=True, check=False,
+        )
+        self.assertEqual(timed.returncode, 0, timed.stderr)
+        self.assertIn(
+            "75% consumed milestone",
+            json.loads(timed.stdout)["hookSpecificOutput"]["additionalContext"],
+        )
 
     def test_summarize_usage_reads_model_request_hook_log(self):
         log = self.base / "model_requests.jsonl"
@@ -483,6 +543,8 @@ class CodexAdapterTest(unittest.TestCase):
         script = (root / "home/.codex/cfubench_model_hook.py").read_text()
         self.assertIn("MAX_CALLS = 1", script)
         self.assertIn("MAX_TOKENS = 200", script)
+        self.assertIn("TIMEOUT_S =", script)
+        self.assertIn("START_EPOCH =", script)
         usage = json.loads((root / "llm_usage.json").read_text())
         self.assertEqual(usage["usage_source"], "model_request_hook")
         self.assertEqual(usage["budget"], {"max_llm_calls": 1, "max_total_tokens": 200})
